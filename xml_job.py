@@ -1,0 +1,101 @@
+#!/usr/bin/env python3
+"""Contrat XML entre l'IHM et le noyau Gerber/DXF.
+
+Le web ne passe pas de structures Python internes au moteur: il cree/modifie un
+Job XML. Le batch peut lancer directement le meme Job XML sans IHM.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Dict, List, Optional
+import xml.etree.ElementTree as ET
+
+
+@dataclass
+class GerberJob:
+    input_gbr: str = ""
+    output_dxf: str = "kapton_stencil_offset.dxf"
+    offset_mm: float = 0.0
+    step_mm: float = 0.1
+    units: str = "mm"
+    source_name: str = ""
+    preview_svg: str = ""
+    warnings: List[str] = field(default_factory=list)
+    report: Dict[str, object] = field(default_factory=dict)
+
+
+def _text(parent: ET.Element, name: str, default: str = "") -> str:
+    node = parent.find(name)
+    return node.text if node is not None and node.text is not None else default
+
+
+def read_job_xml(path: str) -> GerberJob:
+    root = ET.parse(path).getroot()
+    if root.tag != "GerberKaptonJob":
+        raise ValueError("XML invalide: racine attendue GerberKaptonJob")
+    io = root.find("InputOutput")
+    if io is None:
+        io = ET.Element("InputOutput")
+    params = root.find("Parameters")
+    if params is None:
+        params = ET.Element("Parameters")
+    report_node = root.find("Report")
+    warnings = []
+    warnings_node = root.find("Warnings")
+    if warnings_node is not None:
+        warnings = [w.text or "" for w in warnings_node.findall("Warning")]
+    report: Dict[str, object] = {}
+    if report_node is not None:
+        for child in report_node:
+            report[child.tag] = child.text or ""
+    return GerberJob(
+        input_gbr=_text(io, "InputGerber"),
+        output_dxf=_text(io, "OutputDxf", "kapton_stencil_offset.dxf"),
+        offset_mm=float(_text(params, "OffsetMm", "0") or 0),
+        step_mm=float(_text(params, "StepMm", "0.1") or 0.1),
+        units=_text(params, "Units", "mm"),
+        source_name=_text(io, "SourceName"),
+        preview_svg=_text(root, "PreviewSvg"),
+        warnings=warnings,
+        report=report,
+    )
+
+
+def write_job_xml(path: str, job: GerberJob) -> None:
+    root = ET.Element("GerberKaptonJob", {"version": "2"})
+    io = ET.SubElement(root, "InputOutput")
+    ET.SubElement(io, "InputGerber").text = job.input_gbr
+    ET.SubElement(io, "OutputDxf").text = job.output_dxf
+    ET.SubElement(io, "SourceName").text = job.source_name or Path(job.input_gbr).name
+    params = ET.SubElement(root, "Parameters")
+    ET.SubElement(params, "OffsetMm").text = f"{job.offset_mm:.6f}".rstrip("0").rstrip(".") or "0"
+    ET.SubElement(params, "StepMm").text = f"{job.step_mm:.6f}".rstrip("0").rstrip(".") or "0.1"
+    ET.SubElement(params, "Units").text = job.units
+    if job.report:
+        report = ET.SubElement(root, "Report")
+        for k, v in job.report.items():
+            ET.SubElement(report, str(k)).text = _xml_value(v)
+    if job.warnings:
+        warnings = ET.SubElement(root, "Warnings")
+        for w in job.warnings:
+            ET.SubElement(warnings, "Warning").text = w
+    if job.preview_svg:
+        ET.SubElement(root, "PreviewSvg").text = job.preview_svg
+    tree = ET.ElementTree(root)
+    ET.indent(tree, space="  ")
+    tree.write(path, encoding="utf-8", xml_declaration=True)
+
+
+def _xml_value(value: object) -> str:
+    if isinstance(value, list):
+        return ",".join(str(x) for x in value)
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    return str(value)
+
+
+def create_job_xml(path: str, input_gbr: str, output_dxf: Optional[str] = None, offset_mm: float = 0.0) -> GerberJob:
+    job = GerberJob(input_gbr=input_gbr, output_dxf=output_dxf or "kapton_stencil_offset.dxf", offset_mm=offset_mm)
+    write_job_xml(path, job)
+    return job

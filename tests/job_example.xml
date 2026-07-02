@@ -1,0 +1,13 @@
+<?xml version='1.0' encoding='utf-8'?>
+<GerberKaptonJob version="2">
+  <InputOutput>
+    <InputGerber>tests/sample_solderpaste_top.gbr</InputGerber>
+    <OutputDxf>tests/sample_output.dxf</OutputDxf>
+    <SourceName>sample_solderpaste_top.gbr</SourceName>
+  </InputOutput>
+  <Parameters>
+    <OffsetMm>-0.1</OffsetMm>
+    <StepMm>0.1</StepMm>
+    <Units>mm</Units>
+  </Parameters>
+</GerberKaptonJob>
