@@ -1,0 +1,7 @@
+__pycache__/
+*.pyc
+.venv/
+workspace/uploads/*
+workspace/jobs/*
+workspace/exports/*
+.pytest_cache/

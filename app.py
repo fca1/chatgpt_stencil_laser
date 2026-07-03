@@ -1,30 +1,253 @@
 #!/usr/bin/env python3
-"""Point d'entree.
+"""Application Flask Gerber solder paste -> DXF Kapton UV.
 
-- Sans argument: lance l'IHM web.
-- Avec --xml job.xml: execute le traitement sans IHM, uniquement depuis le XML.
-- Avec --create-xml: cree un XML de job sans lancer le traitement.
+Architecture:
+- app.py: IHM Flask + routage web uniquement.
+- gerber_core.py: parsing Gerber, offset, validation, SVG.
+- dxf_export.py: export DXF.
+- xml_job.py: contrat XML entre IHM et moteur.
+- processor.py: execution batch depuis XML, sans IHM.
+
+L'IHM ne transmet pas d'objets metier au moteur: elle cree/met a jour un XML
+GerberKaptonJob, puis appelle le processeur avec ce XML.
 """
 from __future__ import annotations
 
 import argparse
+import shutil
+import socket
+import uuid
+from dataclasses import asdict
 from pathlib import Path
 
+from flask import Flask, flash, redirect, render_template, request, send_file, url_for
+from werkzeug.utils import secure_filename
+
 from processor import run_job_xml
-from web_app import run_web
-from xml_job import create_job_xml
+from xml_job import GerberJob, read_job_xml, write_job_xml, create_job_xml
+
+APP_ROOT = Path(__file__).resolve().parent
+WORKSPACE = APP_ROOT / "workspace"
+UPLOAD_DIR = WORKSPACE / "uploads"
+JOB_DIR = WORKSPACE / "jobs"
+EXPORT_DIR = WORKSPACE / "exports"
+ALLOWED_GERBER_EXT = {".gbr", ".ger", ".gtp", ".gts", ".pho"}
+
+
+def ensure_workspace() -> None:
+    for folder in (UPLOAD_DIR, JOB_DIR, EXPORT_DIR):
+        folder.mkdir(parents=True, exist_ok=True)
+
+
+def create_app() -> Flask:
+    ensure_workspace()
+    app = Flask(__name__)
+    app.config["SECRET_KEY"] = "local-dev-gerber-kapton-uv"
+    app.config["MAX_CONTENT_LENGTH"] = 32 * 1024 * 1024
+
+    @app.get("/")
+    def index():
+        job_id = request.args.get("job")
+        context = build_job_context(job_id) if job_id else None
+        return render_template("index.html", context=context, job_id=job_id)
+
+    @app.post("/upload-gerber")
+    def upload_gerber():
+        file = request.files.get("gerber_file")
+        if not file or not file.filename:
+            flash("Aucun fichier Gerber selectionne.", "warning")
+            return redirect(url_for("index"))
+        ext = Path(file.filename).suffix.lower()
+        if ext not in ALLOWED_GERBER_EXT:
+            flash("Extension non reconnue. Utilise un fichier .gbr, .ger, .gtp, .gts ou .pho.", "danger")
+            return redirect(url_for("index"))
+
+        job_id = new_job_id()
+        safe_name = secure_filename(file.filename) or f"input_{job_id}.gbr"
+        input_path = UPLOAD_DIR / f"{job_id}_{safe_name}"
+        output_path = EXPORT_DIR / f"{job_id}_{Path(safe_name).stem}_offset.dxf"
+        xml_path = JOB_DIR / f"{job_id}.xml"
+        file.save(input_path)
+
+        create_job_xml(str(xml_path), str(input_path), str(output_path), offset_mm=0.0)
+        flash("Gerber charge. Le XML de travail a ete cree et le DXF initial genere.", "success")
+        return process_and_redirect(job_id)
+
+    @app.post("/upload-xml")
+    def upload_xml():
+        file = request.files.get("xml_file")
+        if not file or not file.filename:
+            flash("Aucun fichier XML selectionne.", "warning")
+            return redirect(url_for("index"))
+        if Path(file.filename).suffix.lower() != ".xml":
+            flash("Le fichier doit etre un XML GerberKaptonJob.", "danger")
+            return redirect(url_for("index"))
+
+        job_id = new_job_id()
+        xml_path = JOB_DIR / f"{job_id}.xml"
+        file.save(xml_path)
+        try:
+            job = read_job_xml(str(xml_path))
+            # Si l'ancien XML pointe vers un fichier inexistant, l'IHM reste pre-remplie
+            # et l'utilisateur pourra recharger un Gerber.
+            if job.input_gbr and Path(job.input_gbr).exists():
+                return process_and_redirect(job_id)
+            flash("XML charge. Le Gerber source reference n'existe pas sur ce PC : recharge le Gerber si necessaire.", "info")
+        except Exception as exc:
+            xml_path.unlink(missing_ok=True)
+            flash(f"XML invalide : {exc}", "danger")
+            return redirect(url_for("index"))
+        return redirect(url_for("index", job=job_id))
+
+    @app.post("/job/<job_id>/update")
+    def update_job(job_id: str):
+        xml_path = job_xml_path(job_id)
+        if not xml_path.exists():
+            flash("Job introuvable.", "danger")
+            return redirect(url_for("index"))
+        try:
+            job = read_job_xml(str(xml_path))
+            action = request.form.get("action", "apply")
+            step = parse_float(request.form.get("step_mm"), job.step_mm)
+            current_offset = parse_float(request.form.get("offset_mm"), job.offset_mm)
+            if action == "minus_step":
+                current_offset -= step
+            elif action == "plus_step":
+                current_offset += step
+            job.offset_mm = round(current_offset, 6)
+            job.step_mm = step
+            job.output_dxf = request.form.get("output_dxf") or job.output_dxf
+            write_job_xml(str(xml_path), job)
+        except Exception as exc:
+            flash(f"Mise a jour impossible : {exc}", "danger")
+            return redirect(url_for("index", job=job_id))
+        return process_and_redirect(job_id)
+
+    @app.post("/job/<job_id>/replace-gerber")
+    def replace_gerber(job_id: str):
+        xml_path = job_xml_path(job_id)
+        if not xml_path.exists():
+            flash("Job XML introuvable.", "danger")
+            return redirect(url_for("index"))
+        file = request.files.get("gerber_file")
+        if not file or not file.filename:
+            flash("Aucun Gerber selectionne.", "warning")
+            return redirect(url_for("index", job=job_id))
+        safe_name = secure_filename(file.filename) or f"input_{job_id}.gbr"
+        input_path = UPLOAD_DIR / f"{job_id}_{safe_name}"
+        file.save(input_path)
+        job = read_job_xml(str(xml_path))
+        job.input_gbr = str(input_path)
+        job.source_name = safe_name
+        if not job.output_dxf:
+            job.output_dxf = str(EXPORT_DIR / f"{job_id}_{Path(safe_name).stem}_offset.dxf")
+        write_job_xml(str(xml_path), job)
+        flash("Gerber associe au XML.", "success")
+        return process_and_redirect(job_id)
+
+    @app.get("/job/<job_id>/download/<kind>")
+    def download(job_id: str, kind: str):
+        xml_path = job_xml_path(job_id)
+        if not xml_path.exists():
+            flash("Job introuvable.", "danger")
+            return redirect(url_for("index"))
+        job = read_job_xml(str(xml_path))
+        if kind == "xml":
+            return send_file(xml_path, as_attachment=True, download_name=f"gerber_kapton_job_{job_id}.xml")
+        if kind == "dxf":
+            dxf_path = Path(job.output_dxf)
+            if not dxf_path.exists():
+                flash("DXF introuvable. Relance le traitement.", "warning")
+                return redirect(url_for("index", job=job_id))
+            return send_file(dxf_path, as_attachment=True, download_name=dxf_path.name)
+        flash("Type de telechargement inconnu.", "danger")
+        return redirect(url_for("index", job=job_id))
+
+    @app.post("/job/<job_id>/duplicate")
+    def duplicate_job(job_id: str):
+        src = job_xml_path(job_id)
+        if not src.exists():
+            flash("Job introuvable.", "danger")
+            return redirect(url_for("index"))
+        new_id = new_job_id()
+        dst = job_xml_path(new_id)
+        shutil.copyfile(src, dst)
+        flash("Job XML duplique.", "success")
+        return redirect(url_for("index", job=new_id))
+
+    return app
+
+
+def build_job_context(job_id: str) -> dict | None:
+    xml_path = job_xml_path(job_id)
+    if not xml_path.exists():
+        flash("Job introuvable.", "warning")
+        return None
+    try:
+        job = read_job_xml(str(xml_path))
+    except Exception as exc:
+        flash(f"Lecture XML impossible : {exc}", "danger")
+        return None
+    input_exists = bool(job.input_gbr and Path(job.input_gbr).exists())
+    dxf_exists = bool(job.output_dxf and Path(job.output_dxf).exists())
+    return {
+        "job": job,
+        "job_dict": asdict(job),
+        "xml_path": xml_path,
+        "input_exists": input_exists,
+        "dxf_exists": dxf_exists,
+        "input_name": Path(job.input_gbr).name if job.input_gbr else "",
+        "dxf_name": Path(job.output_dxf).name if job.output_dxf else "",
+        "warnings_count": len(job.warnings),
+    }
+
+
+def process_and_redirect(job_id: str):
+    xml_path = job_xml_path(job_id)
+    try:
+        run_job_xml(str(xml_path))
+        flash("Traitement termine : XML mis a jour, contours verifies, DXF genere.", "success")
+    except Exception as exc:
+        flash(f"Traitement incomplet : {exc}", "danger")
+    return redirect(url_for("index", job=job_id))
+
+
+def job_xml_path(job_id: str) -> Path:
+    return JOB_DIR / f"{secure_filename(job_id)}.xml"
+
+
+def new_job_id() -> str:
+    return uuid.uuid4().hex[:12]
+
+
+def parse_float(value: str | None, default: float) -> float:
+    if value is None or value == "":
+        return default
+    return float(value.replace(",", "."))
 
 
 def build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(description="Gerber solder paste vers DXF Kapton UV")
-    p.add_argument("--xml", help="Execute un job XML sans lancer l'IHM web")
-    p.add_argument("--create-xml", help="Cree un fichier XML de job")
-    p.add_argument("--input-gerber", help="Fichier Gerber source pour --create-xml")
-    p.add_argument("--output-dxf", help="Fichier DXF cible pour --create-xml")
-    p.add_argument("--offset", type=float, default=0.0, help="Offset en mm pour --create-xml")
-    p.add_argument("--host", default="127.0.0.1", help="Adresse d'ecoute de l'IHM")
-    p.add_argument("--port", type=int, default=8080, help="Port d'ecoute de l'IHM")
-    return p
+    parser = argparse.ArgumentParser(description="Gerber solder paste vers DXF Kapton UV")
+    parser.add_argument("--xml", help="Execute un job XML sans lancer l'IHM Flask")
+    parser.add_argument("--create-xml", help="Cree un XML de job")
+    parser.add_argument("--input-gerber", help="Gerber source pour --create-xml")
+    parser.add_argument("--output-dxf", help="DXF cible pour --create-xml")
+    parser.add_argument("--offset", type=float, default=0.0, help="Offset en mm pour --create-xml")
+    parser.add_argument("--host", default="127.0.0.1", help="Adresse d'ecoute Flask")
+    parser.add_argument("--port", type=int, default=8080, help="Port d'ecoute Flask")
+    parser.add_argument("--debug", action="store_true", help="Mode debug Flask")
+    return parser
+
+
+def find_available_port(host: str, preferred: int) -> int:
+    for port in [preferred, 8081, 8090, 5000, 5001, 5050]:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+            try:
+                sock.bind((host, port))
+            except OSError:
+                continue
+            return port
+    return preferred
 
 
 def main() -> None:
@@ -39,12 +262,15 @@ def main() -> None:
         job = run_job_xml(args.xml)
         print(f"DXF cree : {job.output_dxf}")
         print(f"Contours : {job.report.get('count', 0)} ; surface totale : {job.report.get('total_area_mm2', 0)} mm2")
-        if job.warnings:
-            print("Warnings:")
-            for w in job.warnings:
-                print(f"- {w}")
+        for warning in job.warnings:
+            print(f"Warning: {warning}")
         return
-    run_web(args.host, args.port)
+
+    port = find_available_port(args.host, args.port)
+    app = create_app()
+    print(f"Interface Flask locale : http://{args.host}:{port}")
+    print("Ctrl+C pour arreter")
+    app.run(host=args.host, port=port, debug=args.debug)
 
 
 if __name__ == "__main__":

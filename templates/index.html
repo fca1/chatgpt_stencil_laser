@@ -1,0 +1,197 @@
+{% extends "base.html" %}
+{% block title %}Dashboard Gerber Kapton UV{% endblock %}
+
+{% block content %}
+<section class="hero-card rounded-4 p-4 p-lg-5 mb-4">
+  <div class="row align-items-center g-4">
+    <div class="col-lg-8">
+      <p class="badge text-bg-primary-subtle text-primary-emphasis mb-3">Dashboard local Flask</p>
+      <h1 class="display-6 fw-bold mb-2">Ouvertures Kapton depuis Gerber solderpaste</h1>
+      <p class="lead text-secondary mb-0">Charge un Gerber Fusion 360, ajuste l'offset par pas de 0,1 mm, verifie les contours fermes et exporte un DXF propre pour LightBurn.</p>
+    </div>
+    <div class="col-lg-4">
+      <div class="status-panel rounded-4 p-3">
+        <div class="d-flex align-items-center justify-content-between mb-2">
+          <span class="text-secondary">Flux de donnees</span>
+          <i class="bi bi-diagram-3 fs-4 text-primary"></i>
+        </div>
+        <div class="flow-line">Gerber <i class="bi bi-arrow-right"></i> XML <i class="bi bi-arrow-right"></i> Moteur <i class="bi bi-arrow-right"></i> DXF</div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<div class="row g-4">
+  <div class="col-xl-4" id="upload">
+    <div class="card app-card h-100">
+      <div class="card-header bg-transparent border-0 pb-0">
+        <h2 class="h5 mb-1"><i class="bi bi-cloud-arrow-up me-2 text-primary"></i>Importer</h2>
+        <p class="text-secondary small mb-0">Demarre depuis un Gerber ou recharge un XML de job.</p>
+      </div>
+      <div class="card-body">
+        <form class="mb-4" action="{{ url_for('upload_gerber') }}" method="post" enctype="multipart/form-data">
+          <label class="form-label fw-semibold" for="gerber_file">Fichier Gerber</label>
+          <input class="form-control" type="file" id="gerber_file" name="gerber_file" accept=".gbr,.ger,.gtp,.gts,.pho" required>
+          <div class="form-text">Exemple : solderpaste_top.gbr</div>
+          <button class="btn btn-primary w-100 mt-3" type="submit"><i class="bi bi-upload me-2"></i>Charger le Gerber</button>
+        </form>
+
+        <hr>
+
+        <form action="{{ url_for('upload_xml') }}" method="post" enctype="multipart/form-data">
+          <label class="form-label fw-semibold" for="xml_file">Reprendre un XML</label>
+          <input class="form-control" type="file" id="xml_file" name="xml_file" accept=".xml" required>
+          <button class="btn btn-outline-primary w-100 mt-3" type="submit"><i class="bi bi-filetype-xml me-2"></i>Charger le XML</button>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <div class="col-xl-8">
+    {% if context %}
+      {% set job = context.job %}
+      <div class="row g-4 mb-4">
+        <div class="col-md-3">
+          <div class="metric-card rounded-4 p-3">
+            <span>Contours</span>
+            <strong>{{ job.report.get('count', '-') }}</strong>
+          </div>
+        </div>
+        <div class="col-md-3">
+          <div class="metric-card rounded-4 p-3">
+            <span>Offset</span>
+            <strong>{{ '%.3f'|format(job.offset_mm) }} mm</strong>
+          </div>
+        </div>
+        <div class="col-md-3">
+          <div class="metric-card rounded-4 p-3">
+            <span>Surface totale</span>
+            <strong>{{ job.report.get('total_area_mm2', '-') }}</strong>
+          </div>
+        </div>
+        <div class="col-md-3">
+          <div class="metric-card rounded-4 p-3">
+            <span>Fermeture</span>
+            {% if job.report.get('all_closed') in ['true', 'True', True] %}
+              <strong class="text-success">OK</strong>
+            {% else %}
+              <strong class="text-danger">A verifier</strong>
+            {% endif %}
+          </div>
+        </div>
+      </div>
+
+      <div class="card app-card mb-4">
+        <div class="card-header bg-transparent d-flex flex-wrap align-items-center justify-content-between gap-2">
+          <div>
+            <h2 class="h5 mb-1"><i class="bi bi-sliders me-2 text-primary"></i>Parametres d'usinage</h2>
+            <p class="text-secondary small mb-0">La page modifie le XML, puis le moteur relit ce XML pour regenerer le DXF.</p>
+          </div>
+          <div class="btn-group">
+            <a class="btn btn-outline-secondary btn-sm" href="{{ url_for('download', job_id=job_id, kind='xml') }}"><i class="bi bi-download me-1"></i>XML</a>
+            {% if context.dxf_exists %}
+              <a class="btn btn-primary btn-sm" href="{{ url_for('download', job_id=job_id, kind='dxf') }}"><i class="bi bi-download me-1"></i>DXF</a>
+            {% endif %}
+          </div>
+        </div>
+        <div class="card-body">
+          <form action="{{ url_for('update_job', job_id=job_id) }}" method="post" class="row g-3 align-items-end">
+            <div class="col-md-3">
+              <label class="form-label" for="offset_mm">Offset ouverture</label>
+              <div class="input-group">
+                <input class="form-control" id="offset_mm" name="offset_mm" type="number" step="0.001" value="{{ '%.3f'|format(job.offset_mm) }}">
+                <span class="input-group-text">mm</span>
+              </div>
+            </div>
+            <div class="col-md-3">
+              <label class="form-label" for="step_mm">Pas</label>
+              <div class="input-group">
+                <input class="form-control" id="step_mm" name="step_mm" type="number" step="0.001" value="{{ '%.3f'|format(job.step_mm) }}">
+                <span class="input-group-text">mm</span>
+              </div>
+            </div>
+            <div class="col-md-6">
+              <label class="form-label" for="output_dxf">Sortie DXF</label>
+              <input class="form-control" id="output_dxf" name="output_dxf" value="{{ job.output_dxf }}">
+            </div>
+            <div class="col-12 d-flex flex-wrap gap-2">
+              <button class="btn btn-outline-primary" name="action" value="minus_step" type="submit"><i class="bi bi-dash-circle me-1"></i>- pas</button>
+              <button class="btn btn-outline-primary" name="action" value="plus_step" type="submit"><i class="bi bi-plus-circle me-1"></i>+ pas</button>
+              <button class="btn btn-primary" name="action" value="apply" type="submit"><i class="bi bi-arrow-repeat me-1"></i>Appliquer</button>
+            </div>
+          </form>
+        </div>
+      </div>
+
+      {% if not context.input_exists %}
+        <div class="card app-card mb-4">
+          <div class="card-body">
+            <h2 class="h5"><i class="bi bi-link-45deg me-2 text-warning"></i>Associer le Gerber source</h2>
+            <p class="text-secondary">Le XML est charge, mais le chemin Gerber qu'il contient n'existe pas sur ce PC.</p>
+            <form action="{{ url_for('replace_gerber', job_id=job_id) }}" method="post" enctype="multipart/form-data" class="row g-3 align-items-end">
+              <div class="col-md-8"><input class="form-control" name="gerber_file" type="file" accept=".gbr,.ger,.gtp,.gts,.pho" required></div>
+              <div class="col-md-4"><button class="btn btn-warning w-100" type="submit"><i class="bi bi-link me-1"></i>Associer</button></div>
+            </form>
+          </div>
+        </div>
+      {% endif %}
+
+      <div class="card app-card mb-4" id="preview">
+        <div class="card-header bg-transparent border-0 pb-0">
+          <h2 class="h5 mb-1"><i class="bi bi-eye me-2 text-primary"></i>Preview des ouvertures</h2>
+          <p class="text-secondary small mb-0">Representation SVG issue du XML mis a jour par le moteur.</p>
+        </div>
+        <div class="card-body">
+          <div class="preview-frame rounded-4">
+            {% if job.preview_svg %}
+              {{ job.preview_svg|safe }}
+            {% else %}
+              <div class="empty-state"><i class="bi bi-eye-slash"></i><span>Aucune preview disponible.</span></div>
+            {% endif %}
+          </div>
+        </div>
+      </div>
+
+      <div class="card app-card mb-4" id="xml">
+        <div class="card-header bg-transparent border-0 pb-0">
+          <h2 class="h5 mb-1"><i class="bi bi-table me-2 text-primary"></i>Rapport et XML</h2>
+          <p class="text-secondary small mb-0">Tableau lisible des valeurs stockees dans le XML.</p>
+        </div>
+        <div class="card-body">
+          <div class="table-responsive">
+            <table class="table table-hover align-middle report-table">
+              <thead><tr><th>Champ</th><th>Valeur</th></tr></thead>
+              <tbody>
+                <tr><td>Gerber source</td><td>{{ context.input_name or '-' }}</td></tr>
+                <tr><td>DXF</td><td>{{ context.dxf_name or '-' }}</td></tr>
+                <tr><td>Unites</td><td>{{ job.units }}</td></tr>
+                <tr><td>Contours invalides</td><td>{{ job.report.get('invalid', '-') }}</td></tr>
+                <tr><td>Contours non fermes</td><td>{{ job.report.get('not_closed', '-') }}</td></tr>
+                <tr><td>Surface minimale mm²</td><td>{{ job.report.get('min_area_mm2', '-') }}</td></tr>
+              </tbody>
+            </table>
+          </div>
+          {% if job.warnings %}
+            <div class="alert alert-warning mt-3">
+              <h3 class="h6"><i class="bi bi-exclamation-triangle me-2"></i>Warnings Gerber</h3>
+              <ul class="mb-0 small">
+                {% for warning in job.warnings %}<li>{{ warning }}</li>{% endfor %}
+              </ul>
+            </div>
+          {% endif %}
+        </div>
+      </div>
+    {% else %}
+      <div class="card app-card h-100">
+        <div class="card-body d-flex align-items-center justify-content-center min-vh-50">
+          <div class="empty-state text-center">
+            <i class="bi bi-file-earmark-arrow-up"></i>
+            <h2 class="h4 mt-3">Aucun job charge</h2>
+            <p class="text-secondary mb-0">Importe un Gerber Fusion 360 ou un XML existant pour demarrer.</p>
+          </div>
+        </div>
+      </div>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}

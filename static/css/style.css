@@ -1,0 +1,132 @@
+:root {
+  --app-bg: #f5f7fb;
+  --app-card: #ffffff;
+  --app-border: #e6eaf2;
+  --app-muted: #6c7585;
+}
+
+body {
+  background: var(--app-bg);
+  color: #18202f;
+}
+
+.hero-card {
+  background: linear-gradient(135deg, #ffffff 0%, #eef4ff 100%);
+  border: 1px solid var(--app-border);
+  box-shadow: 0 18px 50px rgba(18, 32, 58, 0.07);
+}
+
+.app-card,
+.metric-card,
+.status-panel {
+  background: var(--app-card);
+  border: 1px solid var(--app-border);
+  box-shadow: 0 14px 35px rgba(18, 32, 58, 0.06);
+}
+
+.app-card {
+  border-radius: 1.25rem;
+}
+
+.metric-card span {
+  display: block;
+  color: var(--app-muted);
+  font-size: .82rem;
+  margin-bottom: .35rem;
+}
+
+.metric-card strong {
+  display: block;
+  font-size: 1.25rem;
+  line-height: 1.2;
+}
+
+.flow-line {
+  display: flex;
+  gap: .5rem;
+  align-items: center;
+  flex-wrap: wrap;
+  font-weight: 600;
+}
+
+.preview-frame {
+  min-height: 420px;
+  background: #ffffff;
+  border: 1px dashed #cbd5e1;
+  overflow: auto;
+  padding: 1rem;
+}
+
+.preview-frame svg {
+  max-width: 100%;
+  height: auto;
+}
+
+.empty-state {
+  color: var(--app-muted);
+}
+
+.empty-state i {
+  font-size: 3rem;
+  color: #9aa8bd;
+}
+
+.min-vh-50 {
+  min-height: 50vh;
+}
+
+.report-table thead th {
+  background: #f8fafc;
+  color: #49546a;
+  font-size: .78rem;
+  text-transform: uppercase;
+  letter-spacing: .04em;
+}
+
+.report-table td:first-child {
+  width: 220px;
+  color: #5b6578;
+  font-weight: 600;
+}
+
+.toast-stack {
+  position: relative;
+  z-index: 10;
+}
+
+.form-control,
+.input-group-text,
+.btn {
+  border-radius: .75rem;
+}
+
+.input-group .form-control {
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+}
+
+.input-group .input-group-text {
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
+}
+
+.btn-group .btn {
+  border-radius: .65rem;
+}
+
+.btn-group .btn + .btn {
+  margin-left: .25rem;
+}
+
+.app-footer {
+  border-top: 1px solid var(--app-border);
+}
+
+@media (max-width: 768px) {
+  .display-6 {
+    font-size: 2rem;
+  }
+  .preview-frame {
+    min-height: 280px;
+  }
+}
