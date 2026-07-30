@@ -15,8 +15,11 @@ import xml.etree.ElementTree as ET
 @dataclass
 class GerberJob:
     input_gbr: str = ""
+    input_odb: str = ""
     output_dxf: str = "kapton_stencil_offset.dxf"
+    output_dxf_bottom: str = ""
     output_gerber: str = ""
+    output_odb: str = ""
     offset_mm: float = 0.0
     step_mm: float = 0.1
     units: str = "mm"
@@ -57,8 +60,11 @@ def read_job_xml(path: str) -> GerberJob:
             report[child.tag] = child.text or ""
     return GerberJob(
         input_gbr=_text(io, "InputGerber"),
+        input_odb=_text(io, "InputOdb"),
         output_dxf=_text(io, "OutputDxf", "kapton_stencil_offset.dxf"),
+        output_dxf_bottom=_text(io, "OutputDxfBottom"),
         output_gerber=_text(io, "OutputGerber"),
+        output_odb=_text(io, "OutputOdb"),
         offset_mm=float(_text(params, "OffsetMm", "0") or 0),
         step_mm=float(_text(params, "StepMm", "0.1") or 0.1),
         units=_text(params, "Units", "mm"),
@@ -78,9 +84,12 @@ def write_job_xml(path: str, job: GerberJob) -> None:
     root = ET.Element("GerberKaptonJob", {"version": "2"})
     io = ET.SubElement(root, "InputOutput")
     ET.SubElement(io, "InputGerber").text = job.input_gbr
+    ET.SubElement(io, "InputOdb").text = job.input_odb
     ET.SubElement(io, "OutputDxf").text = job.output_dxf
+    ET.SubElement(io, "OutputDxfBottom").text = job.output_dxf_bottom
     ET.SubElement(io, "OutputGerber").text = job.output_gerber
-    ET.SubElement(io, "SourceName").text = job.source_name or Path(job.input_gbr).name
+    ET.SubElement(io, "OutputOdb").text = job.output_odb
+    ET.SubElement(io, "SourceName").text = job.source_name or Path(job.input_odb or job.input_gbr).name
     ET.SubElement(io, "PcbOutlineGerber").text = job.pcb_outline_gbr
     ET.SubElement(io, "PcbDrillFile").text = job.pcb_drill_file
     ET.SubElement(io, "PcbOutlineName").text = job.pcb_outline_name or (Path(job.pcb_outline_gbr).name if job.pcb_outline_gbr else "")

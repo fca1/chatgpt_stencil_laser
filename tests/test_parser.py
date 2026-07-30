@@ -193,12 +193,18 @@ def test_ecstencil_fields_roundtrip_in_xml(tmp_path):
     job.pcb_outline_gbr = 'outline.gbr'
     job.pcb_drill_file = 'holes.drl'
     job.output_gerber = 'ecStencilTop.gbr'
+    job.input_odb = 'source_odb.zip'
+    job.output_odb = 'ecStencil_odb.zip'
+    job.output_dxf_bottom = 'ecStencilBottom.dxf'
     write_job_xml(str(xml), job)
     loaded = read_job_xml(str(xml))
     assert loaded.ecstencil_enabled is True
     assert loaded.pcb_outline_gbr == 'outline.gbr'
     assert loaded.pcb_drill_file == 'holes.drl'
     assert loaded.output_gerber == 'ecStencilTop.gbr'
+    assert loaded.input_odb == 'source_odb.zip'
+    assert loaded.output_odb == 'ecStencil_odb.zip'
+    assert loaded.output_dxf_bottom == 'ecStencilBottom.dxf'
 
 
 def test_ecstencil_batch_writes_native_gerber_output(tmp_path):

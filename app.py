@@ -33,6 +33,7 @@ JOB_DIR = WORKSPACE / "jobs"
 EXPORT_DIR = WORKSPACE / "exports"
 ALLOWED_GERBER_EXT = {".gbr", ".ger", ".gtp", ".gts", ".pho", ".gko", ".gm1"}
 ALLOWED_DRILL_EXT = {".gbr", ".ger", ".drl", ".xln", ".txt"}
+ALLOWED_ODB_SUFFIXES = (".zip", ".tgz", ".tar.gz")
 
 
 def ensure_workspace() -> None:
@@ -100,6 +101,32 @@ def create_app() -> Flask:
             return redirect(url_for("index"))
         return redirect(url_for("index", job=job_id))
 
+    @app.post("/upload-odb")
+    def upload_odb():
+        file = request.files.get("odb_file")
+        if not file or not file.filename:
+            flash("Aucune archive ODB++ sélectionnée.", "warning")
+            return redirect(url_for("index"))
+        if not file.filename.lower().endswith(ALLOWED_ODB_SUFFIXES):
+            flash("L'ODB++ doit être une archive .zip, .tgz ou .tar.gz.", "danger")
+            return redirect(url_for("index"))
+        job_id = new_job_id()
+        safe_name = secure_filename(file.filename) or f"odb_{job_id}.zip"
+        input_path = UPLOAD_DIR / f"{job_id}_{safe_name}"
+        output_path = EXPORT_DIR / f"{job_id}_{Path(safe_name).stem}_ecstencil_odb.zip"
+        xml_path = JOB_DIR / f"{job_id}.xml"
+        file.save(input_path)
+        job = GerberJob(
+            input_odb=str(input_path),
+            output_dxf=str(EXPORT_DIR / f"{job_id}_{Path(safe_name).stem}_ecStencilTop.dxf"),
+            output_dxf_bottom=str(EXPORT_DIR / f"{job_id}_{Path(safe_name).stem}_ecStencilBottom.dxf"),
+            output_odb=str(output_path),
+            source_name=safe_name,
+        )
+        write_job_xml(str(xml_path), job)
+        flash("Archive ODB++ chargée. Les couches de pâte vont être analysées.", "success")
+        return process_and_redirect(job_id)
+
     @app.post("/job/<job_id>/update")
     def update_job(job_id: str):
         xml_path = job_xml_path(job_id)
@@ -118,6 +145,7 @@ def create_app() -> Flask:
             job.offset_mm = round(current_offset, 6)
             job.step_mm = step
             job.output_dxf = request.form.get("output_dxf") or job.output_dxf
+            job.output_odb = request.form.get("output_odb") or job.output_odb
             job.ecstencil_enabled = request.form.get("ecstencil_enabled") == "on"
             if not job.ecstencil_enabled and job.output_gerber:
                 Path(job.output_gerber).unlink(missing_ok=True)
@@ -160,6 +188,31 @@ def create_app() -> Flask:
         flash("Gerber associe au XML.", "success")
         return process_and_redirect(job_id)
 
+    @app.post("/job/<job_id>/replace-odb")
+    def replace_odb(job_id: str):
+        xml_path = job_xml_path(job_id)
+        if not xml_path.exists():
+            flash("Job XML introuvable.", "danger")
+            return redirect(url_for("index"))
+        file = request.files.get("odb_file")
+        if not file or not file.filename:
+            flash("Aucune archive ODB++ sélectionnée.", "warning")
+            return redirect(url_for("index", job=job_id))
+        if not file.filename.lower().endswith(ALLOWED_ODB_SUFFIXES):
+            flash("L'ODB++ doit être une archive .zip, .tgz ou .tar.gz.", "danger")
+            return redirect(url_for("index", job=job_id))
+        safe_name = secure_filename(file.filename) or f"odb_{job_id}.zip"
+        input_path = UPLOAD_DIR / f"{job_id}_{safe_name}"
+        file.save(input_path)
+        job = read_job_xml(str(xml_path))
+        job.input_odb = str(input_path)
+        job.source_name = safe_name
+        if not job.output_odb:
+            job.output_odb = str(EXPORT_DIR / f"{job_id}_{Path(safe_name).stem}_ecstencil_odb.zip")
+        write_job_xml(str(xml_path), job)
+        flash("Archive ODB++ associée au XML.", "success")
+        return process_and_redirect(job_id)
+
     @app.get("/job/<job_id>/download/<kind>")
     def download(job_id: str, kind: str):
         xml_path = job_xml_path(job_id)
@@ -169,8 +222,9 @@ def create_app() -> Flask:
         job = read_job_xml(str(xml_path))
         if kind == "xml":
             return send_file(xml_path, as_attachment=True, download_name=f"gerber_kapton_job_{job_id}.xml")
-        if kind == "dxf":
-            dxf_path = Path(job.output_dxf)
+        if kind in ("dxf", "dxf_top", "dxf_bottom"):
+            selected = job.output_dxf_bottom if kind == "dxf_bottom" else job.output_dxf
+            dxf_path = Path(selected)
             if not dxf_path.exists():
                 flash("DXF introuvable. Relance le traitement.", "warning")
                 return redirect(url_for("index", job=job_id))
@@ -181,6 +235,12 @@ def create_app() -> Flask:
                 flash("Gerber ecStencil introuvable. Relance le traitement.", "warning")
                 return redirect(url_for("index", job=job_id))
             return send_file(gerber_path, as_attachment=True, download_name=gerber_path.name)
+        if kind == "odb":
+            odb_path = Path(job.output_odb)
+            if not job.output_odb or not odb_path.exists():
+                flash("Archive ODB++ de sortie introuvable. Relance le traitement.", "warning")
+                return redirect(url_for("index", job=job_id))
+            return send_file(odb_path, as_attachment=True, download_name=odb_path.name)
         flash("Type de telechargement inconnu.", "danger")
         return redirect(url_for("index", job=job_id))
 
@@ -209,19 +269,26 @@ def build_job_context(job_id: str) -> dict | None:
     except Exception as exc:
         flash(f"Lecture XML impossible : {exc}", "danger")
         return None
-    input_exists = bool(job.input_gbr and Path(job.input_gbr).exists())
+    source_path = job.input_odb or job.input_gbr
+    input_exists = bool(source_path and Path(source_path).exists())
     dxf_exists = bool(job.output_dxf and Path(job.output_dxf).exists())
+    dxf_bottom_exists = bool(job.output_dxf_bottom and Path(job.output_dxf_bottom).exists())
     gerber_exists = bool(job.output_gerber and Path(job.output_gerber).exists())
+    odb_exists = bool(job.output_odb and Path(job.output_odb).exists())
     return {
         "job": job,
         "job_dict": asdict(job),
         "xml_path": xml_path,
         "input_exists": input_exists,
         "dxf_exists": dxf_exists,
+        "dxf_bottom_exists": dxf_bottom_exists,
         "gerber_exists": gerber_exists,
-        "input_name": Path(job.input_gbr).name if job.input_gbr else "",
+        "odb_exists": odb_exists,
+        "input_name": Path(source_path).name if source_path else "",
         "dxf_name": Path(job.output_dxf).name if job.output_dxf else "",
+        "dxf_bottom_name": Path(job.output_dxf_bottom).name if job.output_dxf_bottom else "",
         "gerber_name": Path(job.output_gerber).name if job.output_gerber else "",
+        "odb_name": Path(job.output_odb).name if job.output_odb else "",
         "warnings_count": len(job.warnings),
     }
 
@@ -229,15 +296,23 @@ def build_job_context(job_id: str) -> dict | None:
 def process_and_redirect(job_id: str):
     xml_path = job_xml_path(job_id)
     try:
-        run_job_xml(str(xml_path))
-        flash("Traitement termine : XML mis a jour, contours verifies, DXF genere.", "success")
+        done = run_job_xml(str(xml_path))
+        if done.input_odb:
+            flash("Traitement terminé : ODB++ et DXF ecStencil Top/Bottom générés.", "success")
+        else:
+            flash("Traitement termine : XML mis a jour, contours verifies, DXF genere.", "success")
     except Exception as exc:
         try:
             job = read_job_xml(str(xml_path))
             if job.ecstencil_enabled:
-                Path(job.output_dxf).unlink(missing_ok=True)
+                if job.output_dxf:
+                    Path(job.output_dxf).unlink(missing_ok=True)
+                if job.output_dxf_bottom:
+                    Path(job.output_dxf_bottom).unlink(missing_ok=True)
                 if job.output_gerber:
                     Path(job.output_gerber).unlink(missing_ok=True)
+                if job.output_odb:
+                    Path(job.output_odb).unlink(missing_ok=True)
                 job.report = {"ecstencil_compatible": False, "ecstencil_error": str(exc)}
                 job.warnings = [str(exc)]
                 job.preview_svg = ""
@@ -308,7 +383,7 @@ def main() -> None:
         return
     if args.xml:
         job = run_job_xml(args.xml)
-        print(f"DXF cree : {job.output_dxf}")
+        print(f"ODB++ cree : {job.output_odb}" if job.input_odb else f"DXF cree : {job.output_dxf}")
         print(f"Contours : {job.report.get('count', 0)} ; surface totale : {job.report.get('total_area_mm2', 0)} mm2")
         for warning in job.warnings:
             print(f"Warning: {warning}")

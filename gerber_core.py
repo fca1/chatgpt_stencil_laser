@@ -258,7 +258,7 @@ class GerberParser:
         width = ap.params[0]
         self.draw_segments.append(((x1, y1), (x2, y2)))
         line = LineString([(x1, y1), (x2, y2)])
-        self.polygons.append(line.buffer(width / 2.0, resolution=24, cap_style=1, join_style=1))
+        self.polygons.append(line.buffer(width / 2.0, quad_segs=24, cap_style=1, join_style=1))
 
     def _finish_region(self) -> None:
         if len(self.region_points) >= 3:
@@ -272,7 +272,7 @@ def aperture_to_polygon(ap: Aperture, x: float, y: float) -> Optional[Polygon]:
     kind = ap.kind.upper()
     p = ap.params
     if kind == "C" and len(p) >= 1:
-        return Point(x, y).buffer(p[0] / 2.0, resolution=48)
+        return Point(x, y).buffer(p[0] / 2.0, quad_segs=48)
     if kind == "R" and len(p) >= 2:
         return box(x - p[0] / 2.0, y - p[1] / 2.0, x + p[0] / 2.0, y + p[1] / 2.0)
     if kind == "O" and len(p) >= 2:
@@ -280,13 +280,13 @@ def aperture_to_polygon(ap: Aperture, x: float, y: float) -> Optional[Polygon]:
         if w >= h:
             r = h / 2.0
             rect = box(x - (w - h) / 2.0, y - r, x + (w - h) / 2.0, y + r)
-            c1 = Point(x - (w - h) / 2.0, y).buffer(r, resolution=32)
-            c2 = Point(x + (w - h) / 2.0, y).buffer(r, resolution=32)
+            c1 = Point(x - (w - h) / 2.0, y).buffer(r, quad_segs=32)
+            c2 = Point(x + (w - h) / 2.0, y).buffer(r, quad_segs=32)
         else:
             r = w / 2.0
             rect = box(x - r, y - (h - w) / 2.0, x + r, y + (h - w) / 2.0)
-            c1 = Point(x, y - (h - w) / 2.0).buffer(r, resolution=32)
-            c2 = Point(x, y + (h - w) / 2.0).buffer(r, resolution=32)
+            c1 = Point(x, y - (h - w) / 2.0).buffer(r, quad_segs=32)
+            c2 = Point(x, y + (h - w) / 2.0).buffer(r, quad_segs=32)
         return unary_union([rect, c1, c2])
     if kind == "P" and len(p) >= 2:
         diameter = p[0]
@@ -309,7 +309,7 @@ def apply_offset(polygons: List[Polygon], offset_mm: float) -> List[Polygon]:
         return []
     geom = unary_union(polygons)
     if offset_mm:
-        geom = geom.buffer(offset_mm, resolution=48, join_style=2)
+        geom = geom.buffer(offset_mm, quad_segs=48, join_style=2)
     return explode_polygons(geom)
 
 
@@ -462,11 +462,23 @@ def make_ecstencil_geometry(
         maxy = max(point[1] for point in points)
     else:
         minx, miny, maxx, maxy = unary_union(outline.polygons).bounds
+    holes = read_drill_holes(pcb_drill_file)
+    return make_ecstencil_geometry_from_data(
+        paste_polygons, (minx, miny, maxx, maxy), holes
+    )
+
+
+def make_ecstencil_geometry_from_data(
+    paste_polygons: List[Polygon],
+    pcb_bounds: Tuple[float, float, float, float],
+    holes: List[Tuple[float, float, float]],
+) -> tuple[List[Polygon], Dict[str, object]]:
+    """Applique ecStencil à des géométries déjà extraites (Gerber ou ODB++)."""
+    minx, miny, maxx, maxy = pcb_bounds
     original_bounds = (minx, miny, maxx, maxy)
     original_width, original_height = maxx - minx, maxy - miny
     reasons: List[str] = []
 
-    holes = read_drill_holes(pcb_drill_file)
     candidates = [
         h for h in holes
         if ECSTENCIL_PCB_HOLE_DIAMETER_RANGE_MM[0] - 1e-9
