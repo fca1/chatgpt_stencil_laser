@@ -31,7 +31,8 @@ WORKSPACE = APP_ROOT / "workspace"
 UPLOAD_DIR = WORKSPACE / "uploads"
 JOB_DIR = WORKSPACE / "jobs"
 EXPORT_DIR = WORKSPACE / "exports"
-ALLOWED_GERBER_EXT = {".gbr", ".ger", ".gtp", ".gts", ".pho"}
+ALLOWED_GERBER_EXT = {".gbr", ".ger", ".gtp", ".gts", ".pho", ".gko", ".gm1"}
+ALLOWED_DRILL_EXT = {".gbr", ".ger", ".drl", ".xln", ".txt"}
 
 
 def ensure_workspace() -> None:
@@ -117,6 +118,20 @@ def create_app() -> Flask:
             job.offset_mm = round(current_offset, 6)
             job.step_mm = step
             job.output_dxf = request.form.get("output_dxf") or job.output_dxf
+            job.ecstencil_enabled = request.form.get("ecstencil_enabled") == "on"
+            if not job.ecstencil_enabled and job.output_gerber:
+                Path(job.output_gerber).unlink(missing_ok=True)
+                job.output_gerber = ""
+            outline_file = request.files.get("pcb_outline_gbr")
+            drill_file = request.files.get("pcb_drill_file")
+            if outline_file and outline_file.filename:
+                job.pcb_outline_gbr, job.pcb_outline_name = save_job_upload(
+                    outline_file, job_id, "outline", ALLOWED_GERBER_EXT
+                )
+            if drill_file and drill_file.filename:
+                job.pcb_drill_file, job.pcb_drill_name = save_job_upload(
+                    drill_file, job_id, "drill", ALLOWED_DRILL_EXT
+                )
             write_job_xml(str(xml_path), job)
         except Exception as exc:
             flash(f"Mise a jour impossible : {exc}", "danger")
@@ -160,6 +175,12 @@ def create_app() -> Flask:
                 flash("DXF introuvable. Relance le traitement.", "warning")
                 return redirect(url_for("index", job=job_id))
             return send_file(dxf_path, as_attachment=True, download_name=dxf_path.name)
+        if kind == "gerber":
+            gerber_path = Path(job.output_gerber)
+            if not job.output_gerber or not gerber_path.exists():
+                flash("Gerber ecStencil introuvable. Relance le traitement.", "warning")
+                return redirect(url_for("index", job=job_id))
+            return send_file(gerber_path, as_attachment=True, download_name=gerber_path.name)
         flash("Type de telechargement inconnu.", "danger")
         return redirect(url_for("index", job=job_id))
 
@@ -190,14 +211,17 @@ def build_job_context(job_id: str) -> dict | None:
         return None
     input_exists = bool(job.input_gbr and Path(job.input_gbr).exists())
     dxf_exists = bool(job.output_dxf and Path(job.output_dxf).exists())
+    gerber_exists = bool(job.output_gerber and Path(job.output_gerber).exists())
     return {
         "job": job,
         "job_dict": asdict(job),
         "xml_path": xml_path,
         "input_exists": input_exists,
         "dxf_exists": dxf_exists,
+        "gerber_exists": gerber_exists,
         "input_name": Path(job.input_gbr).name if job.input_gbr else "",
         "dxf_name": Path(job.output_dxf).name if job.output_dxf else "",
+        "gerber_name": Path(job.output_gerber).name if job.output_gerber else "",
         "warnings_count": len(job.warnings),
     }
 
@@ -208,7 +232,21 @@ def process_and_redirect(job_id: str):
         run_job_xml(str(xml_path))
         flash("Traitement termine : XML mis a jour, contours verifies, DXF genere.", "success")
     except Exception as exc:
-        flash(f"Traitement incomplet : {exc}", "danger")
+        try:
+            job = read_job_xml(str(xml_path))
+            if job.ecstencil_enabled:
+                Path(job.output_dxf).unlink(missing_ok=True)
+                if job.output_gerber:
+                    Path(job.output_gerber).unlink(missing_ok=True)
+                job.report = {"ecstencil_compatible": False, "ecstencil_error": str(exc)}
+                job.warnings = [str(exc)]
+                job.preview_svg = ""
+                write_job_xml(str(xml_path), job)
+                flash(str(exc), "ecstencil-danger")
+            else:
+                flash(f"Traitement incomplet : {exc}", "danger")
+        except Exception:
+            flash(f"Traitement incomplet : {exc}", "danger")
     return redirect(url_for("index", job=job_id))
 
 
@@ -224,6 +262,16 @@ def parse_float(value: str | None, default: float) -> float:
     if value is None or value == "":
         return default
     return float(value.replace(",", "."))
+
+
+def save_job_upload(file, job_id: str, role: str, allowed_extensions: set[str]) -> tuple[str, str]:
+    safe_name = secure_filename(file.filename) or f"{role}_{job_id}.gbr"
+    if Path(safe_name).suffix.lower() not in allowed_extensions:
+        allowed = ", ".join(sorted(allowed_extensions))
+        raise ValueError(f"Extension invalide pour {role} (formats acceptés : {allowed})")
+    path = UPLOAD_DIR / f"{job_id}_{role}_{safe_name}"
+    file.save(path)
+    return str(path), safe_name
 
 
 def build_parser() -> argparse.ArgumentParser:

@@ -2,12 +2,28 @@
   {% if messages %}
     <div class="toast-stack" aria-live="polite" aria-atomic="true">
       {% for category, message in messages %}
-        {% set alert_class = 'info' if category == 'message' else category %}
+        {% set alert_class = 'danger' if category == 'ecstencil-danger' else ('info' if category == 'message' else category) %}
         <div class="alert alert-{{ alert_class }} alert-dismissible fade show shadow-sm" role="alert">
           <i class="bi bi-info-circle me-2"></i>{{ message }}
           <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Fermer"></button>
         </div>
       {% endfor %}
     </div>
+    {% for category, message in messages %}
+      {% if category == 'ecstencil-danger' %}
+        <div class="modal fade" id="ecStencilErrorModal" tabindex="-1" aria-labelledby="ecStencilErrorTitle" aria-hidden="true" data-auto-show="true">
+          <div class="modal-dialog modal-dialog-centered">
+            <div class="modal-content border-danger">
+              <div class="modal-header bg-danger-subtle">
+                <h2 class="modal-title fs-5" id="ecStencilErrorTitle"><i class="bi bi-x-octagon me-2"></i>PCB incompatible ecStencil</h2>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fermer"></button>
+              </div>
+              <div class="modal-body">{{ message }}</div>
+              <div class="modal-footer"><button type="button" class="btn btn-danger" data-bs-dismiss="modal">Compris</button></div>
+            </div>
+          </div>
+        </div>
+      {% endif %}
+    {% endfor %}
   {% endif %}
 {% endwith %}

@@ -3,9 +3,17 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from dxf_export import export_dxf
-from gerber_core import apply_offset, parse_gerber, validation_report
+from gerber_export import export_stencil_gerber
+import pytest
+from gerber_core import (
+    EcStencilCompatibilityError,
+    apply_offset,
+    make_ecstencil_geometry,
+    parse_gerber,
+    validation_report,
+)
 from processor import run_job_xml
-from xml_job import create_job_xml, read_job_xml
+from xml_job import create_job_xml, read_job_xml, write_job_xml
 
 
 def test_sample_parse_offset_export():
@@ -41,3 +49,176 @@ def test_uploaded_fusion_solderpaste_pattern():
     report = validation_report(reduced)
     assert report['all_closed']
     assert report['count'] == 44
+
+
+def _write_ecstencil_board(tmp_path, drill_y2=60.0, drill_x=5.0, diameter=3.0):
+    outline = tmp_path / 'outline.gbr'
+    outline.write_text(
+        'G04 PCB outline represented as filled board*\n'
+        '%FSLAX24Y24*%\n%MOMM*%\n%ADD10R,100.000X80.000*%\n'
+        'D10*\nX0500000Y0400000D03*\nM02*\n'
+    )
+    drill = tmp_path / 'holes.drl'
+    drill.write_text(
+        f'M48\nMETRIC,TZ\nT01C{diameter:.3f}\n%\nT01\n'
+        f'X{drill_x:.3f}Y3.000\nX{drill_x:.3f}Y{drill_y2:.3f}\nM30\n'
+    )
+    return outline, drill
+
+
+def test_ecstencil_adds_recommended_outline_and_d5_holes(tmp_path):
+    outline, drill = _write_ecstencil_board(tmp_path)
+    paste = parse_gerber(Path(__file__).with_name('sample_solderpaste_top.gbr').read_text()).polygons
+    geometry, report = make_ecstencil_geometry(paste, str(outline), str(drill))
+
+    assert report['ecstencil_compatible'] is True
+    assert report['pcb_width_mm'] == 100.0
+    assert report['pcb_height_mm'] == 80.0
+    assert report['ecstencil_outline_width_mm'] == 197.5
+    assert report['ecstencil_outline_height_mm'] == 120.0
+    assert len(geometry) == len(paste) + 3
+    assert geometry[0].bounds == pytest.approx((-49.0, -20.0, 148.5, 100.0))
+    assert geometry[-2].centroid.x == pytest.approx(-30.0, abs=1e-3)
+    assert geometry[-2].centroid.y == pytest.approx(3.0, abs=1e-3)
+    assert geometry[-2].bounds[2] - geometry[-2].bounds[0] == pytest.approx(5.0, abs=1e-3)
+
+
+def test_ecstencil_accepts_free_vertical_hole_positions(tmp_path):
+    outline, drill = _write_ecstencil_board(tmp_path, drill_y2=77.0)
+    _, report = make_ecstencil_geometry([], str(outline), str(drill))
+    assert report['ecstencil_compatible'] is True
+
+
+def test_ecstencil_accepts_diameter_3_1_inclusive(tmp_path):
+    outline, drill = _write_ecstencil_board(tmp_path, diameter=3.1)
+    _, report = make_ecstencil_geometry([], str(outline), str(drill))
+    assert report['ecstencil_compatible'] is True
+
+
+def test_ecstencil_rejects_diameter_above_3_1(tmp_path):
+    outline, drill = _write_ecstencil_board(tmp_path, diameter=3.101)
+    with pytest.raises(EcStencilCompatibilityError, match='Ø3,00–3,10'):
+        make_ecstencil_geometry([], str(outline), str(drill))
+
+
+def _write_custom_drill(tmp_path, tools_and_holes):
+    drill = tmp_path / 'custom_holes.drl'
+    lines = ['M48', 'METRIC,TZ']
+    for tool, diameter, _ in tools_and_holes:
+        lines.append(f'T{tool:02d}C{diameter:.3f}')
+    lines.append('%')
+    for tool, _, holes in tools_and_holes:
+        lines.append(f'T{tool:02d}')
+        lines.extend(f'X{x:.3f}Y{y:.3f}' for x, y in holes)
+    lines.append('M30')
+    drill.write_text('\n'.join(lines) + '\n')
+    return drill
+
+
+def test_ecstencil_prefers_3mm_pair_over_more_distant_3_1mm_pair(tmp_path):
+    outline, _ = _write_ecstencil_board(tmp_path)
+    drill = _write_custom_drill(tmp_path, [
+        (1, 3.1, [(5, 3), (5, 77)]),
+        (2, 3.0, [(6, 20), (6, 60)]),
+    ])
+    _, report = make_ecstencil_geometry([], str(outline), str(drill))
+    assert report['ecstencil_source_holes'] == '(6.000, 20.000, Ø3.000); (6.000, 60.000, Ø3.000)'
+    assert report['ecstencil_rotation_deg'] == 0
+
+
+def test_ecstencil_chooses_farthest_pair_for_equal_diameters(tmp_path):
+    outline, _ = _write_ecstencil_board(tmp_path)
+    drill = _write_custom_drill(tmp_path, [(1, 3.0, [(5, 3), (5, 30), (5, 77)])])
+    _, report = make_ecstencil_geometry([], str(outline), str(drill))
+    assert report['ecstencil_source_holes'] == '(5.000, 3.000, Ø3.000); (5.000, 77.000, Ø3.000)'
+
+
+def test_ecstencil_rotates_ccw_for_better_top_horizontal_pair(tmp_path):
+    outline, _ = _write_ecstencil_board(tmp_path)
+    drill = _write_custom_drill(tmp_path, [(1, 3.0, [
+        (5, 10), (5, 60),       # paire verticale, écart 50 mm
+        (3, 75), (97, 75),      # paire horizontale, écart 94 mm
+    ])])
+    geometry, report = make_ecstencil_geometry([], str(outline), str(drill))
+    assert report['ecstencil_source_edge'] == 'superieur'
+    assert report['ecstencil_rotation_deg'] == 90
+    assert report['pcb_width_mm'] == 80.0
+    assert report['pcb_height_mm'] == 100.0
+    assert report['ecstencil_source_holes'] == '(3.000, 75.000, Ø3.000); (97.000, 75.000, Ø3.000)'
+    assert report['ecstencil_pcb_holes'] == '(-75.000, 3.000); (-75.000, 97.000)'
+    assert geometry[0].bounds == pytest.approx((-129.0, -20.0, 48.5, 120.0))
+    assert geometry[-2].centroid.x == pytest.approx(-110.0, abs=1e-3)
+    assert geometry[-2].centroid.y == pytest.approx(3.0, abs=1e-3)
+
+
+def test_ecstencil_gerber_has_regions_outline_and_native_d5_flashes(tmp_path):
+    outline, drill = _write_ecstencil_board(tmp_path)
+    paste = parse_gerber(Path(__file__).with_name('sample_solderpaste_top.gbr').read_text()).polygons
+    geometry, _ = make_ecstencil_geometry(paste, str(outline), str(drill))
+    payload = export_stencil_gerber(
+        geometry,
+        outline_index=0,
+        circle_indices=(len(geometry) - 2, len(geometry) - 1),
+        side='Top',
+    )
+    parsed = parse_gerber(payload)
+    assert '%TF.FileFunction,Paste,Top*%' in payload
+    assert payload.count('D03*') == 2
+    assert len(parsed.circular_flashes) == 2
+    assert all(diameter == pytest.approx(5.0) for _, _, diameter in parsed.circular_flashes)
+    assert not parsed.warnings
+
+
+def test_gerber_regions_g36_g37_are_converted_to_polygons():
+    parsed = parse_gerber(
+        '%FSLAX24Y24*%\n%MOMM*%\nG36*\n'
+        'X000000Y000000D02*\nX010000Y000000D01*\n'
+        'X010000Y010000D01*\nX000000Y010000D01*\n'
+        'X000000Y000000D01*\nG37*\nM02*\n'
+    )
+    assert len(parsed.polygons) == 1
+    assert parsed.polygons[0].area == pytest.approx(1.0)
+
+
+def test_ecstencil_explains_invalid_horizontal_hole_positions(tmp_path):
+    outline, drill = _write_ecstencil_board(tmp_path, drill_x=20.0)
+    with pytest.raises(EcStencilCompatibilityError, match='aucune paire.*bord supérieur'):
+        make_ecstencil_geometry([], str(outline), str(drill))
+
+
+def test_ecstencil_fields_roundtrip_in_xml(tmp_path):
+    xml = tmp_path / 'job.xml'
+    job = create_job_xml(str(xml), 'paste.gbr', 'out.dxf')
+    job.ecstencil_enabled = True
+    job.pcb_outline_gbr = 'outline.gbr'
+    job.pcb_drill_file = 'holes.drl'
+    job.output_gerber = 'ecStencilTop.gbr'
+    write_job_xml(str(xml), job)
+    loaded = read_job_xml(str(xml))
+    assert loaded.ecstencil_enabled is True
+    assert loaded.pcb_outline_gbr == 'outline.gbr'
+    assert loaded.pcb_drill_file == 'holes.drl'
+    assert loaded.output_gerber == 'ecStencilTop.gbr'
+
+
+def test_ecstencil_batch_writes_native_gerber_output(tmp_path):
+    outline, drill = _write_ecstencil_board(tmp_path)
+    xml = tmp_path / 'job.xml'
+    dxf = tmp_path / 'stencil.dxf'
+    gerber = tmp_path / 'ecStencilTop.gbr'
+    job = create_job_xml(
+        str(xml),
+        str(Path(__file__).with_name('sample_solderpaste_top.gbr')),
+        str(dxf),
+    )
+    job.ecstencil_enabled = True
+    job.pcb_outline_gbr = str(outline)
+    job.pcb_drill_file = str(drill)
+    job.output_gerber = str(gerber)
+    write_job_xml(str(xml), job)
+    done = run_job_xml(str(xml))
+    assert dxf.exists()
+    assert gerber.exists()
+    assert read_job_xml(str(xml)).output_gerber == str(gerber)
+    assert gerber.read_text(encoding='ascii').count('D03*') == 2
+    assert done.report['ecstencil_compatible'] is True

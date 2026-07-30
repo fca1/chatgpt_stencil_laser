@@ -92,10 +92,13 @@
             {% if context.dxf_exists %}
               <a class="btn btn-primary btn-sm" href="{{ url_for('download', job_id=job_id, kind='dxf') }}"><i class="bi bi-download me-1"></i>DXF</a>
             {% endif %}
+            {% if context.gerber_exists %}
+              <a class="btn btn-success btn-sm" href="{{ url_for('download', job_id=job_id, kind='gerber') }}"><i class="bi bi-download me-1"></i>Gerber ecStencil</a>
+            {% endif %}
           </div>
         </div>
         <div class="card-body">
-          <form action="{{ url_for('update_job', job_id=job_id) }}" method="post" class="row g-3 align-items-end">
+          <form action="{{ url_for('update_job', job_id=job_id) }}" method="post" enctype="multipart/form-data" class="row g-3 align-items-end">
             <div class="col-md-3">
               <label class="form-label" for="offset_mm">Offset ouverture</label>
               <div class="input-group">
@@ -113,6 +116,23 @@
             <div class="col-md-6">
               <label class="form-label" for="output_dxf">Sortie DXF</label>
               <input class="form-control" id="output_dxf" name="output_dxf" value="{{ job.output_dxf }}">
+            </div>
+            <div class="col-12">
+              <div class="form-check form-switch border rounded-4 p-3 ps-5 bg-light-subtle">
+                <input class="form-check-input" id="ecstencil_enabled" name="ecstencil_enabled" type="checkbox" {% if job.ecstencil_enabled %}checked{% endif %}>
+                <label class="form-check-label fw-semibold" for="ecstencil_enabled">Compatible ecStencil</label>
+                <div class="form-text">Ajoute le contour recommandé et les deux trous stencil Ø5 H8 après validation de deux trous PCB compris entre Ø3,00 et Ø3,10 mm.</div>
+              </div>
+            </div>
+            <div class="col-md-6 ecstencil-files">
+              <label class="form-label" for="pcb_outline_gbr">Gerber contour du PCB</label>
+              <input class="form-control" id="pcb_outline_gbr" name="pcb_outline_gbr" type="file" accept=".gbr,.ger,.gko,.gm1,.pho">
+              <div class="form-text">{% if job.pcb_outline_name %}Actuel : {{ job.pcb_outline_name }}{% else %}Requis en mode ecStencil{% endif %}</div>
+            </div>
+            <div class="col-md-6 ecstencil-files">
+              <label class="form-label" for="pcb_drill_file">Perçages du PCB</label>
+              <input class="form-control" id="pcb_drill_file" name="pcb_drill_file" type="file" accept=".gbr,.ger,.drl,.xln,.txt">
+              <div class="form-text">{% if job.pcb_drill_name %}Actuel : {{ job.pcb_drill_name }}{% else %}Gerber ou Excellon requis{% endif %}</div>
             </div>
             <div class="col-12 d-flex flex-wrap gap-2">
               <button class="btn btn-outline-primary" name="action" value="minus_step" type="submit"><i class="bi bi-dash-circle me-1"></i>- pas</button>
@@ -164,10 +184,20 @@
               <tbody>
                 <tr><td>Gerber source</td><td>{{ context.input_name or '-' }}</td></tr>
                 <tr><td>DXF</td><td>{{ context.dxf_name or '-' }}</td></tr>
+                <tr><td>Gerber ecStencil</td><td>{{ context.gerber_name or '-' }}</td></tr>
                 <tr><td>Unites</td><td>{{ job.units }}</td></tr>
                 <tr><td>Contours invalides</td><td>{{ job.report.get('invalid', '-') }}</td></tr>
                 <tr><td>Contours non fermes</td><td>{{ job.report.get('not_closed', '-') }}</td></tr>
                 <tr><td>Surface minimale mm²</td><td>{{ job.report.get('min_area_mm2', '-') }}</td></tr>
+                <tr><td>Compatible ecStencil</td><td>{% if job.ecstencil_enabled %}{{ 'Oui' if job.report.get('ecstencil_compatible') in ['true', 'True', True] else 'Non' }}{% else %}Désactivé{% endif %}</td></tr>
+                {% if job.report.get('ecstencil_compatible') in ['true', 'True', True] %}
+                  <tr><td>Dimensions PCB</td><td>{{ job.report.get('pcb_width_mm') }} × {{ job.report.get('pcb_height_mm') }} mm</td></tr>
+                  <tr><td>Dimensions stencil</td><td>{{ job.report.get('ecstencil_outline_width_mm') }} × {{ job.report.get('ecstencil_outline_height_mm') }} mm</td></tr>
+                  <tr><td>Orientation retenue</td><td>Bord {{ job.report.get('ecstencil_source_edge') }} — rotation {{ job.report.get('ecstencil_rotation_deg', 0) }}°</td></tr>
+                  <tr><td>Trous source retenus</td><td>{{ job.report.get('ecstencil_source_holes') }}</td></tr>
+                  <tr><td>Trous PCB Ø3</td><td>{{ job.report.get('ecstencil_pcb_holes') }}</td></tr>
+                  <tr><td>Trous stencil Ø5</td><td>{{ job.report.get('ecstencil_stencil_holes') }}</td></tr>
+                {% endif %}
               </tbody>
             </table>
           </div>
