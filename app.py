@@ -14,9 +14,13 @@ GerberKaptonJob, puis appelle le processeur avec ce XML.
 from __future__ import annotations
 
 import argparse
+import os
 import shutil
 import socket
+import sys
+import threading
 import uuid
+import webbrowser
 from dataclasses import asdict
 from pathlib import Path
 
@@ -27,7 +31,12 @@ from processor import run_job_xml
 from xml_job import GerberJob, read_job_xml, write_job_xml, create_job_xml
 
 APP_ROOT = Path(__file__).resolve().parent
-WORKSPACE = APP_ROOT / "workspace"
+FROZEN = bool(getattr(sys, "frozen", False))
+RESOURCE_ROOT = Path(getattr(sys, "_MEIPASS", APP_ROOT))
+if FROZEN:
+    WORKSPACE = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "ecStencil" / "workspace"
+else:
+    WORKSPACE = APP_ROOT / "workspace"
 UPLOAD_DIR = WORKSPACE / "uploads"
 JOB_DIR = WORKSPACE / "jobs"
 EXPORT_DIR = WORKSPACE / "exports"
@@ -43,7 +52,11 @@ def ensure_workspace() -> None:
 
 def create_app() -> Flask:
     ensure_workspace()
-    app = Flask(__name__)
+    app = Flask(
+        __name__,
+        template_folder=str(RESOURCE_ROOT / "templates"),
+        static_folder=str(RESOURCE_ROOT / "static"),
+    )
     app.config["SECRET_KEY"] = "local-dev-gerber-kapton-uv"
     app.config["MAX_CONTENT_LENGTH"] = 32 * 1024 * 1024
 
@@ -359,6 +372,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--host", default="127.0.0.1", help="Adresse d'ecoute Flask")
     parser.add_argument("--port", type=int, default=8080, help="Port d'ecoute Flask")
     parser.add_argument("--debug", action="store_true", help="Mode debug Flask")
+    parser.add_argument("--self-test", action="store_true", help=argparse.SUPPRESS)
     return parser
 
 
@@ -388,11 +402,22 @@ def main() -> None:
         for warning in job.warnings:
             print(f"Warning: {warning}")
         return
+    if args.self_test:
+        test_app = create_app()
+        with test_app.test_client() as client:
+            page = client.get("/")
+            css = client.get("/static/css/style.css")
+        if page.status_code != 200 or css.status_code != 200 or b"ODB++" not in page.data:
+            raise SystemExit(2)
+        return
 
     port = find_available_port(args.host, args.port)
     app = create_app()
-    print(f"Interface Flask locale : http://{args.host}:{port}")
+    url = f"http://{args.host}:{port}/"
+    print(f"Interface Flask locale : {url}")
     print("Ctrl+C pour arreter")
+    if FROZEN and os.environ.get("ECSTENCIL_NO_BROWSER") != "1":
+        threading.Timer(1.25, lambda: webbrowser.open(url)).start()
     app.run(host=args.host, port=port, debug=args.debug)
 
 
