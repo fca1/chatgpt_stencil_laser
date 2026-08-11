@@ -15,16 +15,22 @@ import xml.etree.ElementTree as ET
 @dataclass
 class GerberJob:
     input_gbr: str = ""
+    input_gbr_bottom: str = ""
     input_odb: str = ""
     output_dxf: str = "kapton_stencil_offset.dxf"
     output_dxf_bottom: str = ""
     output_gerber: str = ""
+    output_gerber_bottom: str = ""
     output_odb: str = ""
     offset_mm: float = 0.0
     step_mm: float = 0.1
     units: str = "mm"
     source_name: str = ""
+    source_bottom_name: str = ""
+    project_name: str = ""
+    project_dir: str = ""
     ecstencil_enabled: bool = False
+    odb_paste_gerber_only: bool = False
     pcb_outline_gbr: str = ""
     pcb_drill_file: str = ""
     pcb_outline_name: str = ""
@@ -60,16 +66,22 @@ def read_job_xml(path: str) -> GerberJob:
             report[child.tag] = child.text or ""
     return GerberJob(
         input_gbr=_text(io, "InputGerber"),
+        input_gbr_bottom=_text(io, "InputGerberBottom"),
         input_odb=_text(io, "InputOdb"),
         output_dxf=_text(io, "OutputDxf", "kapton_stencil_offset.dxf"),
         output_dxf_bottom=_text(io, "OutputDxfBottom"),
         output_gerber=_text(io, "OutputGerber"),
+        output_gerber_bottom=_text(io, "OutputGerberBottom"),
         output_odb=_text(io, "OutputOdb"),
         offset_mm=float(_text(params, "OffsetMm", "0") or 0),
         step_mm=float(_text(params, "StepMm", "0.1") or 0.1),
         units=_text(params, "Units", "mm"),
         source_name=_text(io, "SourceName"),
+        source_bottom_name=_text(io, "SourceBottomName"),
+        project_name=_text(io, "ProjectName"),
+        project_dir=_text(io, "ProjectDirectory"),
         ecstencil_enabled=_text(params, "EcStencilEnabled", "false").strip().lower() in ("1", "true", "yes", "on"),
+        odb_paste_gerber_only=_text(params, "OdbPasteGerberOnly", "false").strip().lower() in ("1", "true", "yes", "on"),
         pcb_outline_gbr=_text(io, "PcbOutlineGerber"),
         pcb_drill_file=_text(io, "PcbDrillFile"),
         pcb_outline_name=_text(io, "PcbOutlineName"),
@@ -84,12 +96,17 @@ def write_job_xml(path: str, job: GerberJob) -> None:
     root = ET.Element("GerberKaptonJob", {"version": "2"})
     io = ET.SubElement(root, "InputOutput")
     ET.SubElement(io, "InputGerber").text = job.input_gbr
+    ET.SubElement(io, "InputGerberBottom").text = job.input_gbr_bottom
     ET.SubElement(io, "InputOdb").text = job.input_odb
     ET.SubElement(io, "OutputDxf").text = job.output_dxf
     ET.SubElement(io, "OutputDxfBottom").text = job.output_dxf_bottom
     ET.SubElement(io, "OutputGerber").text = job.output_gerber
+    ET.SubElement(io, "OutputGerberBottom").text = job.output_gerber_bottom
     ET.SubElement(io, "OutputOdb").text = job.output_odb
     ET.SubElement(io, "SourceName").text = job.source_name or Path(job.input_odb or job.input_gbr).name
+    ET.SubElement(io, "SourceBottomName").text = job.source_bottom_name or (Path(job.input_gbr_bottom).name if job.input_gbr_bottom else "")
+    ET.SubElement(io, "ProjectName").text = job.project_name
+    ET.SubElement(io, "ProjectDirectory").text = job.project_dir
     ET.SubElement(io, "PcbOutlineGerber").text = job.pcb_outline_gbr
     ET.SubElement(io, "PcbDrillFile").text = job.pcb_drill_file
     ET.SubElement(io, "PcbOutlineName").text = job.pcb_outline_name or (Path(job.pcb_outline_gbr).name if job.pcb_outline_gbr else "")
@@ -99,6 +116,7 @@ def write_job_xml(path: str, job: GerberJob) -> None:
     ET.SubElement(params, "StepMm").text = f"{job.step_mm:.6f}".rstrip("0").rstrip(".") or "0.1"
     ET.SubElement(params, "Units").text = job.units
     ET.SubElement(params, "EcStencilEnabled").text = "true" if job.ecstencil_enabled else "false"
+    ET.SubElement(params, "OdbPasteGerberOnly").text = "true" if job.odb_paste_gerber_only else "false"
     if job.report:
         report = ET.SubElement(root, "Report")
         for k, v in job.report.items():

@@ -92,6 +92,8 @@ def _odb_payload():
         archive.writestr('demo/steps/pcb/layers/paste_bottom/features', BOTTOM)
         archive.writestr('demo/steps/pcb/layers/through_hole/features', DRILL)
         archive.writestr('demo/misc/info', 'UNCHANGED')
+        # Les exports KiCad utilisent external_attr=0 pour les fichiers.
+        archive.filelist[-1].external_attr = 0
     return stream.getvalue()
 
 
@@ -126,6 +128,8 @@ def test_odb_preserves_zip_entries_and_surface_winding(tmp_path):
             assert after.create_system == before.create_system
             assert after.external_attr == before.external_attr
             assert after.date_time == before.date_time
+        assert original.getinfo('demo/misc/info').external_attr == 0
+        assert result.getinfo('demo/misc/info').external_attr == 0
 
     odb = read_odb_archive(str(output))
     features = _text(odb, _path(odb, 'steps/pcb/layers/paste_top/features'))
@@ -190,10 +194,44 @@ def test_odb_job_generates_top_and_bottom_dxf_and_records_them_in_xml(tmp_path):
 
     assert Path(done.output_dxf).exists()
     assert Path(done.output_dxf_bottom).exists()
+    assert Path(done.output_gerber).exists()
+    assert Path(done.output_gerber_bottom).exists()
+    assert '%TF.FileFunction,Paste,Top*%' in Path(done.output_gerber).read_text(encoding='ascii')
+    assert '%TF.FileFunction,Paste,Bottom*%' in Path(done.output_gerber_bottom).read_text(encoding='ascii')
     assert 'POLYLINE' in Path(done.output_dxf).read_text(encoding='ascii')
     saved = read_job_xml(str(xml))
     assert saved.output_dxf == done.output_dxf
     assert saved.output_dxf_bottom == done.output_dxf_bottom
+
+
+def test_odb_job_can_generate_only_top_and_bottom_paste_gerbers(tmp_path):
+    source = tmp_path / 'input.zip'
+    output_odb = tmp_path / 'must_not_exist.zip'
+    top_dxf = tmp_path / 'must_not_exist_top.dxf'
+    bottom_dxf = tmp_path / 'must_not_exist_bottom.dxf'
+    top = tmp_path / 'ecStencilTop.gbr'
+    bottom = tmp_path / 'ecStencilBottom.gbr'
+    xml = tmp_path / 'job.xml'
+    source.write_bytes(_odb_payload())
+    job = GerberJob(
+        input_odb=str(source), output_odb=str(output_odb),
+        output_dxf=str(top_dxf), output_dxf_bottom=str(bottom_dxf),
+        output_gerber=str(top), output_gerber_bottom=str(bottom),
+        ecstencil_enabled=True, odb_paste_gerber_only=True,
+    )
+    done = run_odb_job(job, str(xml))
+
+    assert not output_odb.exists()
+    assert not top_dxf.exists() and not bottom_dxf.exists()
+    assert top.exists() and bottom.exists()
+    assert '%TF.FileFunction,Paste,Top*%' in top.read_text(encoding='ascii')
+    assert '%TF.FileFunction,Paste,Bottom*%' in bottom.read_text(encoding='ascii')
+    assert top.read_text(encoding='ascii').count('D03*') == 2
+    assert bottom.read_text(encoding='ascii').count('D03*') == 2
+    saved = read_job_xml(str(xml))
+    assert saved.odb_paste_gerber_only is True
+    assert saved.output_gerber == done.output_gerber
+    assert saved.output_gerber_bottom == done.output_gerber_bottom
 
 
 def test_ecstencil_archive_cannot_be_transformed_twice(tmp_path):

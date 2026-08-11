@@ -49,6 +49,109 @@ body {
   font-weight: 600;
 }
 
+.current-job {
+  background: rgba(255, 255, 255, .78);
+  border: 1px solid var(--app-border);
+  max-width: 34rem;
+  overflow-wrap: anywhere;
+}
+
+.workflow-tabs {
+  position: sticky;
+  top: 4.5rem;
+  z-index: 8;
+  padding: .65rem;
+  background: rgba(245, 247, 251, .94);
+  backdrop-filter: blur(10px);
+  border-radius: 1rem;
+}
+
+.workflow-tab {
+  min-height: 3.5rem;
+  border: 1px solid var(--app-border) !important;
+  background: #fff;
+  color: #49546a;
+  font-weight: 600;
+}
+
+.workflow-tab.active {
+  box-shadow: 0 8px 20px rgba(13, 110, 253, .18);
+}
+
+.step-number {
+  display: inline-grid;
+  place-items: center;
+  width: 1.7rem;
+  height: 1.7rem;
+  margin-right: .35rem;
+  border-radius: 50%;
+  background: #e8eef8;
+  color: #3f4d65;
+}
+
+.workflow-tab.active .step-number {
+  background: rgba(255, 255, 255, .22);
+  color: #fff;
+}
+
+.source-card,
+.save-card,
+.option-panel {
+  border: 1px solid var(--app-border);
+  border-radius: 1rem;
+  background: #fbfcfe;
+}
+
+.project-panel {
+  padding: 1.15rem;
+  border: 1px solid #bfd5ff;
+  border-radius: 1rem;
+  background: #f1f6ff;
+}
+
+.source-card {
+  display: block;
+  padding: 1.25rem;
+}
+
+.source-icon {
+  display: block;
+  font-size: 2rem;
+  margin-bottom: .75rem;
+}
+
+.option-panel {
+  padding: 1.15rem 1.15rem 1.15rem 3.25rem;
+}
+
+.save-card {
+  display: flex;
+  flex-direction: column;
+  gap: .75rem;
+  height: 100%;
+  padding: 1.15rem;
+}
+
+.save-card > i {
+  font-size: 1.8rem;
+  color: var(--bs-primary);
+}
+
+.save-card strong,
+.save-card span {
+  display: block;
+}
+
+.save-card span {
+  color: var(--app-muted);
+  font-size: .78rem;
+  overflow-wrap: anywhere;
+}
+
+.save-card .btn {
+  margin-top: auto;
+}
+
 .preview-frame {
   min-height: 420px;
   background: #ffffff;
@@ -128,5 +231,11 @@ body {
   }
   .preview-frame {
     min-height: 280px;
+  }
+  .workflow-tabs {
+    position: static;
+  }
+  .workflow-tab {
+    flex-basis: calc(50% - .5rem);
   }
 }

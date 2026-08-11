@@ -7,6 +7,7 @@ import math
 import re
 import tarfile
 import zipfile
+from copy import copy
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Dict, Iterable, List, Sequence, Tuple
@@ -134,7 +135,13 @@ def _build_zip(files: Dict[str, bytes], entries: Sequence[Tuple[zipfile.ZipInfo,
         written = set()
         for info, original_data in entries:
             name = _safe_name(info.filename)
-            archive.writestr(info, b"" if info.is_dir() else files.get(name, original_data))
+            # ZipFile remplace silencieusement external_attr=0 par des droits
+            # Unix 0600. KiCad produit volontairement 0 : le restaurer dans la
+            # table centrale après écriture conserve exactement son dialecte ZIP.
+            output_info = copy(info)
+            original_external_attr = output_info.external_attr
+            archive.writestr(output_info, b"" if info.is_dir() else files.get(name, original_data))
+            archive.filelist[-1].external_attr = original_external_attr
             written.add(name)
         for name in sorted(set(files) - written):
             info = zipfile.ZipInfo(name)
@@ -412,7 +419,10 @@ def _already_ecstencil(text: str) -> bool:
     return has_symbols and outline_lines >= 4 and d5_pads >= 2
 
 
-def process_odb_archive(input_path: str, output_path: str, offset_mm: float, ecstencil_enabled: bool):
+def process_odb_archive(
+    input_path: str, output_path: str, offset_mm: float,
+    ecstencil_enabled: bool, write_output: bool = True,
+):
     odb = read_odb_archive(input_path)
     matrix_path = _path(odb, "matrix/matrix")
     steps, layers = parse_matrix(_text(odb, matrix_path))
@@ -481,7 +491,7 @@ def process_odb_archive(input_path: str, output_path: str, offset_mm: float, ecs
     # Les paquets CAM Fusion contiennent aussi des Gerber. PCBWay GerberView les
     # privilégie à l'ODB++ imbriqué : garder ces images synchronisées permet de
     # visualiser et de commander exactement les mêmes stencils.
-    if ecstencil_enabled and odb.container_files:
+    if write_output and ecstencil_enabled and odb.container_files:
         for side in ("top", "bottom"):
             if side not in previews:
                 continue
@@ -497,5 +507,6 @@ def process_odb_archive(input_path: str, output_path: str, offset_mm: float, ecs
                     side=side,
                 ).encode("ascii")
 
-    write_odb_zip(output_path, odb)
+    if write_output:
+        write_odb_zip(output_path, odb)
     return reports, previews, odb.source_member

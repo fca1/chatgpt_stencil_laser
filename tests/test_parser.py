@@ -1,5 +1,7 @@
 from pathlib import Path
 import sys
+from types import SimpleNamespace
+import zipfile
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from dxf_export import export_dxf
@@ -14,6 +16,8 @@ from gerber_core import (
 )
 from processor import run_job_xml
 from xml_job import create_job_xml, read_job_xml, write_job_xml
+import app as web_app
+import dashboard_common as dashboard
 
 
 def test_sample_parse_offset_export():
@@ -193,18 +197,30 @@ def test_ecstencil_fields_roundtrip_in_xml(tmp_path):
     job.pcb_outline_gbr = 'outline.gbr'
     job.pcb_drill_file = 'holes.drl'
     job.output_gerber = 'ecStencilTop.gbr'
+    job.output_gerber_bottom = 'ecStencilBottom.gbr'
     job.input_odb = 'source_odb.zip'
     job.output_odb = 'ecStencil_odb.zip'
+    job.odb_paste_gerber_only = True
     job.output_dxf_bottom = 'ecStencilBottom.dxf'
+    job.input_gbr_bottom = 'paste_bottom.gbr'
+    job.source_bottom_name = 'paste_bottom.gbr'
+    job.project_name = 'Stencil Demo'
+    job.project_dir = 'C:/projects/stencil_demo'
     write_job_xml(str(xml), job)
     loaded = read_job_xml(str(xml))
     assert loaded.ecstencil_enabled is True
     assert loaded.pcb_outline_gbr == 'outline.gbr'
     assert loaded.pcb_drill_file == 'holes.drl'
     assert loaded.output_gerber == 'ecStencilTop.gbr'
+    assert loaded.output_gerber_bottom == 'ecStencilBottom.gbr'
     assert loaded.input_odb == 'source_odb.zip'
     assert loaded.output_odb == 'ecStencil_odb.zip'
+    assert loaded.odb_paste_gerber_only is True
     assert loaded.output_dxf_bottom == 'ecStencilBottom.dxf'
+    assert loaded.input_gbr_bottom == 'paste_bottom.gbr'
+    assert loaded.source_bottom_name == 'paste_bottom.gbr'
+    assert loaded.project_name == 'Stencil Demo'
+    assert loaded.project_dir == 'C:/projects/stencil_demo'
 
 
 def test_ecstencil_batch_writes_native_gerber_output(tmp_path):
@@ -228,3 +244,141 @@ def test_ecstencil_batch_writes_native_gerber_output(tmp_path):
     assert read_job_xml(str(xml)).output_gerber == str(gerber)
     assert gerber.read_text(encoding='ascii').count('D03*') == 2
     assert done.report['ecstencil_compatible'] is True
+
+
+def test_native_odb_output_dialog_returns_selected_zip(tmp_path, monkeypatch):
+    selected = tmp_path / 'sortie ecStencil.zip'
+    captured = {}
+
+    def fake_run(command, **kwargs):
+        captured.update(kwargs)
+        return SimpleNamespace(returncode=0, stdout=str(selected), stderr='')
+
+    monkeypatch.setattr(dashboard.subprocess, 'run', fake_run)
+    result = web_app.choose_output_odb_path(str(tmp_path / 'initial.zip'))
+    assert result == str(selected)
+    assert captured['env']['STENCIL_DIALOG_DIR'] == str(tmp_path)
+    assert captured['env']['STENCIL_DIALOG_FILE'] == 'initial.zip'
+
+
+def test_project_directory_uses_modern_explorer_dialog(tmp_path, monkeypatch):
+    selected = tmp_path / 'project'
+    selected.mkdir()
+    captured = {}
+
+    def fake_run(command, **kwargs):
+        captured['command'] = command
+        captured.update(kwargs)
+        return SimpleNamespace(returncode=0, stdout=str(selected), stderr='')
+
+    monkeypatch.setattr(dashboard.subprocess, 'run', fake_run)
+    result = dashboard.choose_project_directory(str(tmp_path))
+
+    assert result == str(selected)
+    script = captured['command'][-1]
+    assert 'OpenFileDialog' in script
+    assert 'FolderBrowserDialog' not in script
+    assert '$d.AutoUpgradeEnabled=$true' in script
+    assert captured['env']['STENCIL_PROJECT_DIR'] == str(tmp_path)
+
+
+def test_save_dialog_copies_output_without_resetting_job(tmp_path, monkeypatch):
+    workspace = tmp_path / 'workspace'
+    uploads = workspace / 'uploads'
+    jobs = workspace / 'jobs'
+    exports = workspace / 'exports'
+    for folder in (uploads, jobs, exports):
+        folder.mkdir(parents=True)
+    monkeypatch.setattr(dashboard, 'WORKSPACE', workspace)
+    monkeypatch.setattr(dashboard, 'UPLOAD_DIR', uploads)
+    monkeypatch.setattr(dashboard, 'JOB_DIR', jobs)
+    monkeypatch.setattr(dashboard, 'EXPORT_DIR', exports)
+
+    job_id = 'abc123'
+    source = uploads / f'{job_id}_paste.gbr'
+    output = exports / f'{job_id}_PasteTop.gbr'
+    destination = tmp_path / 'saved' / 'PasteTop.gbr'
+    source.write_text('source', encoding='ascii')
+    output.write_text('GERBER DATA', encoding='ascii')
+    job = create_job_xml(str(jobs / f'{job_id}.xml'), str(source), str(exports / 'unused.dxf'))
+    job.output_gerber = str(output)
+    job.source_name = 'paste.gbr'
+    job.project_name = 'paste_project'
+    job.project_dir = str(tmp_path / 'project')
+    write_job_xml(str(jobs / f'{job_id}.xml'), job)
+    monkeypatch.setattr(dashboard, 'choose_save_file_path', lambda *args, **kwargs: str(destination))
+
+    client = web_app.create_app().test_client()
+    response = client.post(f'/job/{job_id}/save/gerber_top')
+
+    assert response.status_code == 302
+    assert response.headers['Location'].endswith(f'?job={job_id}&tab=save')
+    assert destination.read_text(encoding='ascii') == 'GERBER DATA'
+    assert (jobs / f'{job_id}.xml').exists()
+    assert source.exists() and output.exists()
+
+    reset_response = client.post(f'/job/{job_id}/reset')
+    assert reset_response.status_code == 302
+    assert reset_response.headers['Location'].endswith('/?tab=sources')
+    assert not (jobs / f'{job_id}.xml').exists()
+    assert not source.exists() and not output.exists()
+    assert destination.exists()
+
+
+def test_project_xml_is_automatically_synchronized(tmp_path):
+    internal = tmp_path / 'workspace' / 'job.xml'
+    project_dir = tmp_path / 'customer_project'
+    internal.parent.mkdir()
+    job = create_job_xml(
+        str(internal), str(Path(__file__).with_name('sample_solderpaste_top.gbr')),
+        str(tmp_path / 'top.dxf'),
+    )
+    job.project_name = 'My Paste Project'
+    job.project_dir = str(project_dir)
+    job.offset_mm = -0.075
+
+    dashboard.save_job_state(internal, job)
+
+    project_xml = project_dir / 'My Paste Project.xml'
+    assert project_xml.exists()
+    loaded = read_job_xml(str(project_xml))
+    assert loaded.project_name == 'My Paste Project'
+    assert loaded.project_dir == str(project_dir)
+    assert loaded.offset_mm == -0.075
+
+
+def test_gerber_zip_detects_top_and_bottom_paste(tmp_path, monkeypatch):
+    uploads = tmp_path / 'uploads'
+    uploads.mkdir()
+    monkeypatch.setattr(dashboard, 'UPLOAD_DIR', uploads)
+    archive = tmp_path / 'paste.zip'
+    sample = Path(__file__).with_name('sample_solderpaste_top.gbr').read_bytes()
+    with zipfile.ZipFile(archive, 'w') as zf:
+        zf.writestr('layers/board-F_Paste.gbr', sample)
+        zf.writestr('layers/board-B_Paste.gbr', sample)
+
+    top, top_name, bottom, bottom_name = dashboard._extract_paste_gerbers(archive, 'job42')
+
+    assert Path(top).exists() and Path(bottom).exists()
+    assert top_name == 'board-F_Paste.gbr'
+    assert bottom_name == 'board-B_Paste.gbr'
+
+
+def test_gerber_top_and_bottom_generate_two_paste_outputs(tmp_path):
+    sample = Path(__file__).with_name('sample_solderpaste_top.gbr')
+    xml = tmp_path / 'job.xml'
+    job = create_job_xml(str(xml), str(sample), str(tmp_path / 'Top.dxf'))
+    job.input_gbr_bottom = str(sample)
+    job.output_dxf_bottom = str(tmp_path / 'Bottom.dxf')
+    job.output_gerber = str(tmp_path / 'PasteTop.gbr')
+    job.output_gerber_bottom = str(tmp_path / 'PasteBottom.gbr')
+    write_job_xml(str(xml), job)
+
+    done = run_job_xml(str(xml))
+
+    assert Path(done.output_gerber).exists()
+    assert Path(done.output_gerber_bottom).exists()
+    assert '%TF.FileFunction,Paste,Top*%' in Path(done.output_gerber).read_text(encoding='ascii')
+    assert '%TF.FileFunction,Paste,Bottom*%' in Path(done.output_gerber_bottom).read_text(encoding='ascii')
+    assert done.report['top_paste_count'] == 4
+    assert done.report['bottom_paste_count'] == 4

@@ -33,7 +33,7 @@ def _region(lines: List[str], coordinates: Iterable[tuple[float, float]]) -> Non
 def export_stencil_gerber(
     polygons: Sequence[Polygon],
     *,
-    outline_index: int = 0,
+    outline_index: int | None = 0,
     circle_indices: Sequence[int] = (),
     comment: str = "ecStencil Gerber export",
     side: str = "Top",
@@ -55,7 +55,7 @@ def export_stencil_gerber(
         "G01*",
     ]
 
-    if 0 <= outline_index < len(polygons):
+    if outline_index is not None and 0 <= outline_index < len(polygons):
         coords = list(polygons[outline_index].exterior.coords)
         if coords:
             lines.append("D10*")
@@ -63,7 +63,7 @@ def export_stencil_gerber(
             lines.extend(_operation(x, y, "D01") for x, y in coords[1:])
 
     for index, polygon in enumerate(polygons):
-        if index == outline_index or index in circles:
+        if (outline_index is not None and index == outline_index) or index in circles:
             continue
         _region(lines, polygon.exterior.coords)
         for interior in polygon.interiors:
@@ -85,7 +85,7 @@ def write_stencil_gerber(
     path: str,
     polygons: Sequence[Polygon],
     *,
-    outline_index: int = 0,
+    outline_index: int | None = 0,
     circle_indices: Sequence[int] = (),
     comment: str = "ecStencil Gerber export",
     side: str = "Top",

@@ -1,262 +1,242 @@
 {% extends "base.html" %}
-{% block title %}Dashboard Gerber Kapton UV{% endblock %}
+{% block title %}Workflow Gerber et ecStencil{% endblock %}
 
 {% block content %}
-<section class="hero-card rounded-4 p-4 p-lg-5 mb-4">
-  <div class="row align-items-center g-4">
-    <div class="col-lg-8">
-      <p class="badge text-bg-primary-subtle text-primary-emphasis mb-3">Dashboard local Flask</p>
-      <h1 class="display-6 fw-bold mb-2">Ouvertures Kapton depuis Gerber solderpaste</h1>
-      <p class="lead text-secondary mb-0">Charge un Gerber Fusion 360, ajuste l'offset par pas de 0,1 mm, verifie les contours fermes et exporte un DXF propre pour LightBurn.</p>
+<section class="hero-card rounded-4 p-4 mb-4">
+  <div class="d-flex flex-wrap align-items-center justify-content-between gap-3">
+    <div>
+      <p class="badge text-bg-primary-subtle text-primary-emphasis mb-2">Traitement local</p>
+      <h1 class="h2 fw-bold mb-1">Préparation du stencil</h1>
+      <p class="text-secondary mb-0">Suivez les quatre étapes : source, options, contrôle du résultat, puis sauvegarde.</p>
     </div>
-    <div class="col-lg-4">
-      <div class="status-panel rounded-4 p-3">
-        <div class="d-flex align-items-center justify-content-between mb-2">
-          <span class="text-secondary">Flux de donnees</span>
-          <i class="bi bi-diagram-3 fs-4 text-primary"></i>
-        </div>
-        <div class="flow-line">Gerber <i class="bi bi-arrow-right"></i> XML <i class="bi bi-arrow-right"></i> Moteur <i class="bi bi-arrow-right"></i> DXF</div>
-      </div>
-    </div>
-  </div>
-</section>
-
-<div class="row g-4">
-  <div class="col-xl-4" id="upload">
-    <div class="card app-card h-100">
-      <div class="card-header bg-transparent border-0 pb-0">
-        <h2 class="h5 mb-1"><i class="bi bi-cloud-arrow-up me-2 text-primary"></i>Importer</h2>
-        <p class="text-secondary small mb-0">Demarre depuis un Gerber ou recharge un XML de job.</p>
-      </div>
-      <div class="card-body">
-        <form class="mb-4" action="{{ url_for('upload_gerber') }}" method="post" enctype="multipart/form-data">
-          <label class="form-label fw-semibold" for="gerber_file">Fichier Gerber</label>
-          <input class="form-control" type="file" id="gerber_file" name="gerber_file" accept=".gbr,.ger,.gtp,.gts,.pho" required>
-          <div class="form-text">Exemple : solderpaste_top.gbr</div>
-          <button class="btn btn-primary w-100 mt-3" type="submit"><i class="bi bi-upload me-2"></i>Charger le Gerber</button>
-        </form>
-
-        <hr>
-
-        <form class="mb-4" action="{{ url_for('upload_odb') }}" method="post" enctype="multipart/form-data">
-          <label class="form-label fw-semibold" for="odb_file">Archive ODB++</label>
-          <input class="form-control" type="file" id="odb_file" name="odb_file" accept=".zip,.tgz,.gz" required>
-          <div class="form-text">ODB++ direct ou paquet CAM contenant une archive ODB++.</div>
-          <button class="btn btn-outline-success w-100 mt-3" type="submit"><i class="bi bi-file-earmark-zip me-2"></i>Charger l'ODB++</button>
-        </form>
-
-        <hr>
-
-        <form action="{{ url_for('upload_xml') }}" method="post" enctype="multipart/form-data">
-          <label class="form-label fw-semibold" for="xml_file">Reprendre un XML</label>
-          <input class="form-control" type="file" id="xml_file" name="xml_file" accept=".xml" required>
-          <button class="btn btn-outline-primary w-100 mt-3" type="submit"><i class="bi bi-filetype-xml me-2"></i>Charger le XML</button>
-        </form>
-      </div>
-    </div>
-  </div>
-
-  <div class="col-xl-8">
     {% if context %}
-      {% set job = context.job %}
-      <div class="row g-4 mb-4">
-        <div class="col-md-3">
-          <div class="metric-card rounded-4 p-3">
-            <span>Contours</span>
-            <strong>{{ job.report.get('count', '-') }}</strong>
-          </div>
-        </div>
-        <div class="col-md-3">
-          <div class="metric-card rounded-4 p-3">
-            <span>Offset</span>
-            <strong>{{ '%.3f'|format(job.offset_mm) }} mm</strong>
-          </div>
-        </div>
-        <div class="col-md-3">
-          <div class="metric-card rounded-4 p-3">
-            <span>Surface totale</span>
-            <strong>{{ job.report.get('total_area_mm2', '-') }}</strong>
-          </div>
-        </div>
-        <div class="col-md-3">
-          <div class="metric-card rounded-4 p-3">
-            <span>Fermeture</span>
-            {% if job.report.get('all_closed') in ['true', 'True', True] %}
-              <strong class="text-success">OK</strong>
-            {% else %}
-              <strong class="text-danger">A verifier</strong>
-            {% endif %}
-          </div>
-        </div>
-      </div>
-
-      <div class="card app-card mb-4">
-        <div class="card-header bg-transparent d-flex flex-wrap align-items-center justify-content-between gap-2">
-          <div>
-            <h2 class="h5 mb-1"><i class="bi bi-sliders me-2 text-primary"></i>Parametres d'usinage</h2>
-            <p class="text-secondary small mb-0">La page modifie le XML, puis le moteur relit ce XML pour regenerer le DXF.</p>
-          </div>
-          <div class="btn-group">
-            <a class="btn btn-outline-secondary btn-sm" href="{{ url_for('download', job_id=job_id, kind='xml') }}"><i class="bi bi-download me-1"></i>XML</a>
-            {% if context.dxf_exists %}
-              <a class="btn btn-primary btn-sm" href="{{ url_for('download', job_id=job_id, kind='dxf_top' if job.input_odb else 'dxf') }}"><i class="bi bi-download me-1"></i>DXF{% if job.input_odb %} Top{% endif %}</a>
-            {% endif %}
-            {% if context.dxf_bottom_exists %}
-              <a class="btn btn-primary btn-sm" href="{{ url_for('download', job_id=job_id, kind='dxf_bottom') }}"><i class="bi bi-download me-1"></i>DXF Bottom</a>
-            {% endif %}
-            {% if context.gerber_exists %}
-              <a class="btn btn-success btn-sm" href="{{ url_for('download', job_id=job_id, kind='gerber') }}"><i class="bi bi-download me-1"></i>Gerber ecStencil</a>
-            {% endif %}
-            {% if context.odb_exists %}
-              <a class="btn btn-success btn-sm" href="{{ url_for('download', job_id=job_id, kind='odb') }}"><i class="bi bi-download me-1"></i>ODB++</a>
-            {% endif %}
-          </div>
-        </div>
-        <div class="card-body">
-          <form action="{{ url_for('update_job', job_id=job_id) }}" method="post" enctype="multipart/form-data" class="row g-3 align-items-end">
-            <div class="col-md-3">
-              <label class="form-label" for="offset_mm">Offset ouverture</label>
-              <div class="input-group">
-                <input class="form-control" id="offset_mm" name="offset_mm" type="number" step="0.001" value="{{ '%.3f'|format(job.offset_mm) }}">
-                <span class="input-group-text">mm</span>
-              </div>
-            </div>
-            <div class="col-md-3">
-              <label class="form-label" for="step_mm">Pas</label>
-              <div class="input-group">
-                <input class="form-control" id="step_mm" name="step_mm" type="number" step="0.001" value="{{ '%.3f'|format(job.step_mm) }}">
-                <span class="input-group-text">mm</span>
-              </div>
-            </div>
-            <div class="col-md-6">
-              {% if job.input_odb %}
-                <label class="form-label" for="output_odb">Sortie ODB++</label>
-                <input class="form-control" id="output_odb" name="output_odb" value="{{ job.output_odb }}">
-              {% else %}
-                <label class="form-label" for="output_dxf">Sortie DXF</label>
-                <input class="form-control" id="output_dxf" name="output_dxf" value="{{ job.output_dxf }}">
-              {% endif %}
-            </div>
-            <div class="col-12">
-              <div class="form-check form-switch border rounded-4 p-3 ps-5 bg-light-subtle">
-                <input class="form-check-input" id="ecstencil_enabled" name="ecstencil_enabled" type="checkbox" {% if job.ecstencil_enabled %}checked{% endif %}>
-                <label class="form-check-label fw-semibold" for="ecstencil_enabled">Compatible ecStencil</label>
-                <div class="form-text">Ajoute le contour recommandé et les deux trous stencil Ø5 H8 après validation de deux trous PCB compris entre Ø3,00 et Ø3,10 mm.</div>
-              </div>
-            </div>
-            {% if not job.input_odb %}<div class="col-md-6 ecstencil-files">
-              <label class="form-label" for="pcb_outline_gbr">Gerber contour du PCB</label>
-              <input class="form-control" id="pcb_outline_gbr" name="pcb_outline_gbr" type="file" accept=".gbr,.ger,.gko,.gm1,.pho">
-              <div class="form-text">{% if job.pcb_outline_name %}Actuel : {{ job.pcb_outline_name }}{% else %}Requis en mode ecStencil{% endif %}</div>
-            </div>
-            <div class="col-md-6 ecstencil-files">
-              <label class="form-label" for="pcb_drill_file">Perçages du PCB</label>
-              <input class="form-control" id="pcb_drill_file" name="pcb_drill_file" type="file" accept=".gbr,.ger,.drl,.xln,.txt">
-              <div class="form-text">{% if job.pcb_drill_name %}Actuel : {{ job.pcb_drill_name }}{% else %}Gerber ou Excellon requis{% endif %}</div>
-            </div>
-            {% endif %}
-            <div class="col-12 d-flex flex-wrap gap-2">
-              <button class="btn btn-outline-primary" name="action" value="minus_step" type="submit"><i class="bi bi-dash-circle me-1"></i>- pas</button>
-              <button class="btn btn-outline-primary" name="action" value="plus_step" type="submit"><i class="bi bi-plus-circle me-1"></i>+ pas</button>
-              <button class="btn btn-primary" name="action" value="apply" type="submit"><i class="bi bi-arrow-repeat me-1"></i>Appliquer</button>
-            </div>
-          </form>
-        </div>
-      </div>
-
-      {% if not context.input_exists %}
-        <div class="card app-card mb-4">
-          <div class="card-body">
-            {% if job.input_odb %}
-              <h2 class="h5"><i class="bi bi-link-45deg me-2 text-warning"></i>Associer l'ODB++ source</h2>
-              <p class="text-secondary">Le XML est chargé, mais son archive ODB++ n'existe pas sur ce PC.</p>
-              <form action="{{ url_for('replace_odb', job_id=job_id) }}" method="post" enctype="multipart/form-data" class="row g-3 align-items-end">
-                <div class="col-md-8"><input class="form-control" name="odb_file" type="file" accept=".zip,.tgz,.gz" required></div>
-                <div class="col-md-4"><button class="btn btn-warning w-100" type="submit"><i class="bi bi-link me-1"></i>Associer</button></div>
-              </form>
-            {% else %}
-              <h2 class="h5"><i class="bi bi-link-45deg me-2 text-warning"></i>Associer le Gerber source</h2>
-              <p class="text-secondary">Le XML est charge, mais le chemin Gerber qu'il contient n'existe pas sur ce PC.</p>
-              <form action="{{ url_for('replace_gerber', job_id=job_id) }}" method="post" enctype="multipart/form-data" class="row g-3 align-items-end">
-                <div class="col-md-8"><input class="form-control" name="gerber_file" type="file" accept=".gbr,.ger,.gtp,.gts,.pho" required></div>
-                <div class="col-md-4"><button class="btn btn-warning w-100" type="submit"><i class="bi bi-link me-1"></i>Associer</button></div>
-              </form>
-            {% endif %}
-          </div>
-        </div>
-      {% endif %}
-
-      <div class="card app-card mb-4" id="preview">
-        <div class="card-header bg-transparent border-0 pb-0">
-          <h2 class="h5 mb-1"><i class="bi bi-eye me-2 text-primary"></i>Preview des ouvertures</h2>
-          <p class="text-secondary small mb-0">Representation SVG issue du XML mis a jour par le moteur.</p>
-        </div>
-        <div class="card-body">
-          <div class="preview-frame rounded-4">
-            {% if job.preview_svg %}
-              {{ job.preview_svg|safe }}
-            {% else %}
-              <div class="empty-state"><i class="bi bi-eye-slash"></i><span>Aucune preview disponible.</span></div>
-            {% endif %}
-          </div>
-        </div>
-      </div>
-
-      <div class="card app-card mb-4" id="xml">
-        <div class="card-header bg-transparent border-0 pb-0">
-          <h2 class="h5 mb-1"><i class="bi bi-table me-2 text-primary"></i>Rapport et XML</h2>
-          <p class="text-secondary small mb-0">Tableau lisible des valeurs stockees dans le XML.</p>
-        </div>
-        <div class="card-body">
-          <div class="table-responsive">
-            <table class="table table-hover align-middle report-table">
-              <thead><tr><th>Champ</th><th>Valeur</th></tr></thead>
-              <tbody>
-                <tr><td>Gerber source</td><td>{{ context.input_name or '-' }}</td></tr>
-                <tr><td>DXF</td><td>{{ context.dxf_name or '-' }}</td></tr>
-                <tr><td>Gerber ecStencil</td><td>{{ context.gerber_name or '-' }}</td></tr>
-                <tr><td>ODB++</td><td>{{ context.odb_name or '-' }}</td></tr>
-                {% if job.report.get('source_type') == 'ODB++' %}
-                  <tr><td>Ouvertures ODB++ top</td><td>{{ job.report.get('top_paste_count', '-') }}</td></tr>
-                  <tr><td>Ouvertures ODB++ bottom</td><td>{{ job.report.get('bottom_paste_count', '-') }}</td></tr>
-                {% endif %}
-                <tr><td>Unites</td><td>{{ job.units }}</td></tr>
-                <tr><td>Contours invalides</td><td>{{ job.report.get('invalid', '-') }}</td></tr>
-                <tr><td>Contours non fermes</td><td>{{ job.report.get('not_closed', '-') }}</td></tr>
-                <tr><td>Surface minimale mm²</td><td>{{ job.report.get('min_area_mm2', '-') }}</td></tr>
-                <tr><td>Compatible ecStencil</td><td>{% if job.ecstencil_enabled %}{{ 'Oui' if job.report.get('ecstencil_compatible') in ['true', 'True', True] else 'Non' }}{% else %}Désactivé{% endif %}</td></tr>
-                {% if job.report.get('ecstencil_compatible') in ['true', 'True', True] %}
-                  <tr><td>Dimensions PCB</td><td>{{ job.report.get('pcb_width_mm') }} × {{ job.report.get('pcb_height_mm') }} mm</td></tr>
-                  <tr><td>Dimensions stencil</td><td>{{ job.report.get('ecstencil_outline_width_mm') }} × {{ job.report.get('ecstencil_outline_height_mm') }} mm</td></tr>
-                  <tr><td>Orientation retenue</td><td>Bord {{ job.report.get('ecstencil_source_edge') }} — rotation {{ job.report.get('ecstencil_rotation_deg', 0) }}°</td></tr>
-                  <tr><td>Trous source retenus</td><td>{{ job.report.get('ecstencil_source_holes') }}</td></tr>
-                  <tr><td>Trous PCB Ø3</td><td>{{ job.report.get('ecstencil_pcb_holes') }}</td></tr>
-                  <tr><td>Trous stencil Ø5</td><td>{{ job.report.get('ecstencil_stencil_holes') }}</td></tr>
-                {% endif %}
-              </tbody>
-            </table>
-          </div>
-          {% if job.warnings %}
-            <div class="alert alert-warning mt-3">
-              <h3 class="h6"><i class="bi bi-exclamation-triangle me-2"></i>Warnings Gerber</h3>
-              <ul class="mb-0 small">
-                {% for warning in job.warnings %}<li>{{ warning }}</li>{% endfor %}
-              </ul>
-            </div>
-          {% endif %}
-        </div>
-      </div>
-    {% else %}
-      <div class="card app-card h-100">
-        <div class="card-body d-flex align-items-center justify-content-center min-vh-50">
-          <div class="empty-state text-center">
-            <i class="bi bi-file-earmark-arrow-up"></i>
-            <h2 class="h4 mt-3">Aucun job charge</h2>
-            <p class="text-secondary mb-0">Importe un Gerber Fusion 360 ou un XML existant pour demarrer.</p>
-          </div>
-        </div>
+      <div class="current-job rounded-4 px-3 py-2">
+        <span class="small text-secondary d-block">Source active</span>
+        <strong><i class="bi bi-file-earmark-check me-1 text-success"></i>{{ context.input_name or 'Source à réassocier' }}</strong>
       </div>
     {% endif %}
   </div>
+</section>
+
+<nav class="workflow-tabs mb-4" aria-label="Étapes du traitement">
+  <div class="nav nav-pills nav-fill gap-2" id="workflowTabs" role="tablist">
+    {% for name, number, icon, label in [
+      ('sources', '1', 'folder2-open', 'Charger les sources'),
+      ('options', '2', 'sliders', 'Choisir les options'),
+      ('results', '3', 'bar-chart', 'Résultats'),
+      ('save', '4', 'floppy', 'Sauvegarder')
+    ] %}
+      <button class="nav-link workflow-tab {% if active_tab == name %}active{% endif %}"
+              id="{{ name }}-tab" data-bs-toggle="tab" data-bs-target="#{{ name }}-pane"
+              data-tab-name="{{ name }}" type="button" role="tab"
+              aria-controls="{{ name }}-pane" aria-selected="{{ 'true' if active_tab == name else 'false' }}"
+              {% if name != 'sources' and not context %}disabled{% endif %}>
+        <span class="step-number">{{ number }}</span>
+        <i class="bi bi-{{ icon }} me-1"></i>{{ label }}
+      </button>
+    {% endfor %}
+  </div>
+</nav>
+
+<div class="tab-content" id="workflowTabContent">
+  <section class="tab-pane fade {% if active_tab == 'sources' %}show active{% endif %}" id="sources-pane" role="tabpanel" aria-labelledby="sources-tab" tabindex="0">
+    <div class="card app-card">
+      <div class="card-header bg-transparent border-0 pt-4 px-4">
+        <div class="d-flex flex-wrap align-items-start justify-content-between gap-3">
+          <div>
+            <h2 class="h4 mb-1">1. Charger une source</h2>
+            <p class="text-secondary mb-0">Commencez un nouveau travail depuis un Gerber Paste, une archive ODB++ ou un XML sauvegardé.</p>
+          </div>
+          {% if context %}
+            <form action="{{ url_for('reset_job', job_id=job_id) }}" method="post" data-confirm-reset>
+              <button class="btn btn-outline-danger" type="submit"><i class="bi bi-arrow-counterclockwise me-1"></i>Reset — repartir de zéro</button>
+            </form>
+          {% endif %}
+        </div>
+      </div>
+      <div class="card-body p-4">
+        {% if context %}
+          <div class="alert alert-success d-flex align-items-center gap-2">
+            <i class="bi bi-check-circle fs-5"></i>
+            <div><strong>Projet {{ context.job.project_name or '-' }} :</strong> {{ context.input_name or 'source manquante' }}{% if context.bottom_input_name %} + {{ context.bottom_input_name }}{% endif %}. XML : {{ context.project_xml or '-' }}.</div>
+          </div>
+        {% endif %}
+        <form id="sourceProjectForm" method="post" enctype="multipart/form-data">
+          <div class="project-panel row g-3 mb-4">
+            <div class="col-md-4">
+              <label class="form-label fw-semibold" for="project_name">Nom du projet</label>
+              <input class="form-control" id="project_name" name="project_name" value="{{ project_draft.project_name }}" placeholder="MonStencil" required>
+              <div class="form-text">Ce nom détermine automatiquement le fichier XML.</div>
+            </div>
+            <div class="col-md-8">
+              <label class="form-label fw-semibold" for="project_dir">Répertoire du projet</label>
+              <div class="input-group">
+                <input class="form-control" id="project_dir" name="project_dir" value="{{ project_draft.project_dir }}" placeholder="C:\MesProjets\MonStencil" required>
+                <button class="btn btn-outline-secondary" type="submit" formnovalidate formaction="{{ url_for('browse_project_directory') }}"><i class="bi bi-folder2-open me-1"></i>Parcourir…</button>
+              </div>
+              <div class="form-text">Le XML y est créé et mis à jour automatiquement après chaque action.</div>
+            </div>
+          </div>
+          <div class="row g-4">
+            <div class="col-lg-4">
+              <div class="source-card h-100">
+              <i class="bi bi-file-earmark-code source-icon text-primary"></i>
+              <h3 class="h5">Gerber Paste / ZIP</h3>
+              <p class="small text-secondary">Chargez un Top seul, un ZIP contenant Top/Bottom, ou ajoutez un Bottom séparé.</p>
+              <label class="form-label small" for="gerber_file">Top ou ZIP</label>
+              <input class="form-control" type="file" id="gerber_file" name="gerber_file" accept=".zip,.gbr,.ger,.gtp,.gts,.pho">
+              <label class="form-label small mt-2" for="gerber_bottom_file">Bottom séparé (optionnel)</label>
+              <input class="form-control" type="file" id="gerber_bottom_file" name="gerber_bottom_file" accept=".gbr,.ger,.gtp,.gts,.pho">
+              <button class="btn btn-primary w-100 mt-3" type="submit" formaction="{{ url_for('upload_gerber') }}">Créer depuis Gerber</button>
+              </div>
+            </div>
+            <div class="col-lg-4">
+              <div class="source-card h-100">
+              <i class="bi bi-file-earmark-zip source-icon text-success"></i>
+              <h3 class="h5">Archive ODB++</h3>
+              <p class="small text-secondary">Archive ODB++ directe ou paquet CAM contenant une archive ODB++.</p>
+              <input class="form-control" type="file" id="odb_file" name="odb_file" accept=".zip,.tgz,.gz">
+              <button class="btn btn-outline-success w-100 mt-3" type="submit" formaction="{{ url_for('upload_odb') }}">Créer depuis ODB++</button>
+              </div>
+            </div>
+            <div class="col-lg-4">
+              <div class="source-card h-100">
+              <i class="bi bi-filetype-xml source-icon text-warning"></i>
+              <h3 class="h5">Recharger un projet XML</h3>
+              <p class="small text-secondary">Le XML retrouve les sources, les options et le dernier résultat.</p>
+              <input class="form-control" type="file" id="xml_file" name="xml_file" accept=".xml">
+              <button class="btn btn-outline-primary w-100 mt-3" type="submit" formnovalidate formaction="{{ url_for('upload_xml') }}">Recharger le XML</button>
+              </div>
+            </div>
+          </div>
+        </form>
+        {% if context and not context.input_exists %}<div class="alert alert-warning mt-4 mb-0">La source référencée par le XML est introuvable. Rechargez les fichiers en créant une nouvelle session avec le même XML de projet.</div>{% endif %}
+      </div>
+    </div>
+  </section>
+
+  {% if context %}{% set job = context.job %}
+  <section class="tab-pane fade {% if active_tab == 'options' %}show active{% endif %}" id="options-pane" role="tabpanel" aria-labelledby="options-tab" tabindex="0">
+    <div class="card app-card">
+      <div class="card-header bg-transparent border-0 pt-4 px-4">
+        <h2 class="h4 mb-1">2. Choisir les options</h2>
+        <p class="text-secondary mb-0">Le traitement ne démarre qu’en cliquant sur « Appliquer et calculer ».</p>
+      </div>
+      <div class="card-body p-4">
+        <form action="{{ url_for('update_job', job_id=job_id) }}" method="post" enctype="multipart/form-data" class="row g-4 align-items-end">
+          <div class="col-md-3">
+            <label class="form-label fw-semibold" for="offset_mm">Offset des ouvertures</label>
+            <div class="input-group">
+              <input class="form-control" id="offset_mm" name="offset_mm" type="number" step="0.001" value="{{ '%.3f'|format(job.offset_mm) }}">
+              <span class="input-group-text">mm</span>
+            </div>
+          </div>
+          <div class="col-md-3">
+            <label class="form-label fw-semibold" for="step_mm">Pas d’ajustement</label>
+            <div class="input-group">
+              <input class="form-control" id="step_mm" name="step_mm" type="number" step="0.001" value="{{ '%.3f'|format(job.step_mm) }}">
+              <span class="input-group-text">mm</span>
+            </div>
+          </div>
+          <div class="col-md-6 d-flex flex-wrap gap-2">
+            <button class="btn btn-outline-primary" name="action" value="minus_step" type="submit">− un pas</button>
+            <button class="btn btn-outline-primary" name="action" value="plus_step" type="submit">+ un pas</button>
+          </div>
+
+          <div class="col-12">
+            <div class="option-panel form-check form-switch">
+              <input class="form-check-input" id="ecstencil_enabled" name="ecstencil_enabled" type="checkbox" {% if job.ecstencil_enabled %}checked{% endif %}>
+              <label class="form-check-label fw-semibold" for="ecstencil_enabled">Rendre le stencil compatible ecStencil</label>
+              <div class="form-text">Valide le PCB et ses trous Ø3,00 à Ø3,10 mm, puis ajoute le contour et les deux trous stencil Ø5 H8.</div>
+            </div>
+          </div>
+
+          {% if job.input_odb %}
+            <div class="col-12">
+              <div class="option-panel form-check form-switch">
+                <input class="form-check-input" id="odb_paste_gerber_only" name="odb_paste_gerber_only" type="checkbox" {% if job.odb_paste_gerber_only %}checked{% endif %}>
+                <label class="form-check-label fw-semibold" for="odb_paste_gerber_only">Générer uniquement les Gerber Paste ecStencil</label>
+                <div class="form-text">L’ODB++ sert uniquement de source. Il reste inchangé ; les sorties seront ecStencilTop.gbr et ecStencilBottom.gbr.</div>
+              </div>
+            </div>
+          {% else %}
+            <div class="col-md-6 ecstencil-files">
+              <label class="form-label fw-semibold" for="pcb_outline_gbr">Gerber contour du PCB</label>
+              <input class="form-control" id="pcb_outline_gbr" name="pcb_outline_gbr" type="file" accept=".gbr,.ger,.gko,.gm1,.pho">
+              <div class="form-text">{% if job.pcb_outline_name %}Actuel : {{ job.pcb_outline_name }}{% else %}Requis pour ecStencil{% endif %}</div>
+            </div>
+            <div class="col-md-6 ecstencil-files">
+              <label class="form-label fw-semibold" for="pcb_drill_file">Perçages du PCB</label>
+              <input class="form-control" id="pcb_drill_file" name="pcb_drill_file" type="file" accept=".gbr,.ger,.drl,.xln,.txt">
+              <div class="form-text">{% if job.pcb_drill_name %}Actuel : {{ job.pcb_drill_name }}{% else %}Gerber ou Excellon requis{% endif %}</div>
+            </div>
+          {% endif %}
+
+          <div class="col-12 d-flex justify-content-end">
+            <button class="btn btn-primary btn-lg" name="action" value="apply" type="submit"><i class="bi bi-gear me-2"></i>Appliquer et calculer</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </section>
+
+  <section class="tab-pane fade {% if active_tab == 'results' %}show active{% endif %}" id="results-pane" role="tabpanel" aria-labelledby="results-tab" tabindex="0">
+    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+      <div><h2 class="h4 mb-1">3. Contrôler les résultats</h2><p class="text-secondary mb-0">Statistiques calculées et aperçu de la géométrie produite.</p></div>
+      <button class="btn btn-success" type="button" data-open-workflow-tab="save"><i class="bi bi-arrow-right me-1"></i>Passer à la sauvegarde</button>
+    </div>
+    <div class="row g-3 mb-4">
+      <div class="col-sm-6 col-xl-3"><div class="metric-card rounded-4 p-3"><span>Ouvertures</span><strong>{{ job.report.get('count', '-') }}</strong></div></div>
+      <div class="col-sm-6 col-xl-3"><div class="metric-card rounded-4 p-3"><span>Offset appliqué</span><strong>{{ '%.3f'|format(job.offset_mm) }} mm</strong></div></div>
+      <div class="col-sm-6 col-xl-3"><div class="metric-card rounded-4 p-3"><span>Surface totale</span><strong>{{ job.report.get('total_area_mm2', '-') }} mm²</strong></div></div>
+      <div class="col-sm-6 col-xl-3"><div class="metric-card rounded-4 p-3"><span>Contours</span><strong class="{% if job.report.get('all_closed') in ['true', 'True', True] %}text-success{% else %}text-warning{% endif %}">{{ 'Fermés' if job.report.get('all_closed') in ['true', 'True', True] else 'À vérifier' }}</strong></div></div>
+    </div>
+    <div class="row g-4">
+      <div class="col-xl-7">
+        <div class="card app-card h-100"><div class="card-header bg-transparent border-0 pt-4 px-4"><h3 class="h5 mb-0">Aperçu</h3></div><div class="card-body p-4"><div class="preview-frame rounded-4">{% if job.preview_svg %}{{ job.preview_svg|safe }}{% else %}<div class="empty-state text-center py-5"><i class="bi bi-eye-slash"></i><p>Aucun résultat calculé. Revenez aux options et lancez le traitement.</p></div>{% endif %}</div></div></div>
+      </div>
+      <div class="col-xl-5">
+        <div class="card app-card h-100"><div class="card-header bg-transparent border-0 pt-4 px-4"><h3 class="h5 mb-0">Statistiques détaillées</h3></div><div class="card-body p-4"><div class="table-responsive"><table class="table report-table"><tbody>
+          <tr><td>Source</td><td>{{ context.input_name or '-' }}</td></tr>
+          {% if job.input_odb %}<tr><td>Paste Top</td><td>{{ job.report.get('top_paste_count', '-') }}</td></tr><tr><td>Paste Bottom</td><td>{{ job.report.get('bottom_paste_count', '-') }}</td></tr>{% endif %}
+          <tr><td>Contours invalides</td><td>{{ job.report.get('invalid', '-') }}</td></tr>
+          <tr><td>Contours non fermés</td><td>{{ job.report.get('not_closed', '-') }}</td></tr>
+          <tr><td>Surface minimale</td><td>{{ job.report.get('min_area_mm2', '-') }} mm²</td></tr>
+          <tr><td>ecStencil</td><td>{% if not job.ecstencil_enabled %}Non demandé{% elif job.report.get('ecstencil_compatible') in ['true', 'True', True] %}<span class="text-success fw-semibold">Compatible</span>{% else %}<span class="text-danger fw-semibold">Non compatible</span>{% endif %}</td></tr>
+          {% if job.report.get('ecstencil_compatible') in ['true', 'True', True] %}
+            <tr><td>Dimensions PCB</td><td>{{ job.report.get('pcb_width_mm') }} × {{ job.report.get('pcb_height_mm') }} mm</td></tr>
+            <tr><td>Dimensions stencil</td><td>{{ job.report.get('ecstencil_outline_width_mm') }} × {{ job.report.get('ecstencil_outline_height_mm') }} mm</td></tr>
+            <tr><td>Orientation</td><td>{{ job.report.get('ecstencil_source_edge') }}, rotation {{ job.report.get('ecstencil_rotation_deg', 0) }}°</td></tr>
+            <tr><td>Trous source</td><td>{{ job.report.get('ecstencil_source_holes') }}</td></tr>
+          {% endif %}
+        </tbody></table></div>
+        {% if job.warnings %}<div class="alert alert-warning mb-0"><strong>Alertes</strong><ul class="small mb-0 mt-2">{% for warning in job.warnings %}<li>{{ warning }}</li>{% endfor %}</ul></div>{% endif %}
+        </div></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="tab-pane fade {% if active_tab == 'save' %}show active{% endif %}" id="save-pane" role="tabpanel" aria-labelledby="save-tab" tabindex="0">
+    <div class="card app-card">
+      <div class="card-header bg-transparent border-0 pt-4 px-4">
+        <h2 class="h4 mb-1">4. Sauvegarder les fichiers souhaités</h2>
+        <p class="text-secondary mb-0">Sauvegardez l’ODB++ modifié ou les couches Gerber Paste Top/Bottom.</p>
+      </div>
+      <div class="card-body p-4">
+        <div class="alert alert-info"><i class="bi bi-info-circle me-2"></i>Le XML <strong>{{ context.project_xml.name if context.project_xml else job.project_name ~ '.xml' }}</strong> est déjà synchronisé automatiquement dans {{ job.project_dir }}. Il n’est donc pas proposé comme sortie.</div>
+        <div class="row g-3 save-grid">
+          {% if job.input_odb and context.odb_exists %}<div class="col-md-6 col-xl-4"><form action="{{ url_for('save_output', job_id=job_id, kind='odb') }}" method="post" class="save-card"><i class="bi bi-file-earmark-zip"></i><div><strong>Archive ODB++ modifiée</strong><span>{{ context.odb_name }}</span></div><button class="btn btn-outline-success" type="submit">Enregistrer sous…</button></form></div>{% endif %}
+          {% if context.gerber_exists %}<div class="col-md-6 col-xl-4"><form action="{{ url_for('save_output', job_id=job_id, kind='gerber_top') }}" method="post" class="save-card"><i class="bi bi-layers"></i><div><strong>Gerber Paste Top</strong><span>{{ context.gerber_name }}</span></div><button class="btn btn-outline-success" type="submit">Enregistrer sous…</button></form></div>{% endif %}
+          {% if context.gerber_bottom_exists %}<div class="col-md-6 col-xl-4"><form action="{{ url_for('save_output', job_id=job_id, kind='gerber_bottom') }}" method="post" class="save-card"><i class="bi bi-layers"></i><div><strong>Gerber Paste Bottom</strong><span>{{ context.gerber_bottom_name }}</span></div><button class="btn btn-outline-success" type="submit">Enregistrer sous…</button></form></div>{% endif %}
+          {% if not context.odb_exists and not context.gerber_exists and not context.gerber_bottom_exists %}<div class="col-12"><div class="empty-state text-center py-5"><i class="bi bi-inbox"></i><p>Aucune sortie disponible. Lancez d’abord le calcul dans l’onglet 2.</p></div></div>{% endif %}
+        </div>
+        <div class="d-flex flex-wrap justify-content-between gap-2 mt-4">
+          <button class="btn btn-outline-secondary" type="button" data-open-workflow-tab="options"><i class="bi bi-arrow-left me-1"></i>Modifier les options</button>
+          <button class="btn btn-outline-primary" type="button" data-open-workflow-tab="results">Revoir les résultats</button>
+        </div>
+      </div>
+    </div>
+  </section>
+  {% endif %}
 </div>
 {% endblock %}
